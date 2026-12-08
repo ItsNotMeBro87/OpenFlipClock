@@ -49,3 +49,8 @@ timer pages: tiles truly centered, side toggle exactly mid-screen, icon buttons 
 Equal-size icon buttons, timer pages swipe back to the clock from any area (only vertical slide sets the time),
 swipe down closes the settings sheets, Laps list for the stopwatch, new icons (gear for global settings,
 sliders for page settings), global settings icon only on the clock page.
+
+## v0.3.2 Beta changes
+Alarms live inside the app: Alarm icon on the clock -> in-app alarm list (sheet); adding/editing turns the flip tiles into
+the editor (slide up/down on the tiles to set the time, weekday chips, label, sound, delete). Ringing screen restyled
+with flip tiles in your colors. About moved into Global Settings. Old separate Alarm and Credit screens removed.

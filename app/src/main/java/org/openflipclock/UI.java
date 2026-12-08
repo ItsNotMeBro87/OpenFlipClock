@@ -14,7 +14,7 @@ import android.widget.*;
  * the clock's accent colour; the old full-screen activities keep the plain light style.
  */
 final class UI {
-    static final String VERSION = "v0.3.1 Beta 2";
+    static final String VERSION = "v0.3.2 Beta";
 
     interface IntCb { void run(int v); }
 
@@ -36,7 +36,7 @@ final class UI {
 
     static int dp(Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density + .5f); }
 
-    private static void card(Context c, View v) {
+    static void card(Context c, View v) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x16FFFFFF);
         g.setCornerRadius(dp(c, 20));

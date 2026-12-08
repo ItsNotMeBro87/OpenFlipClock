@@ -95,7 +95,7 @@ final class Alarms {
     private static AlarmManager am(Context c) { return (AlarmManager) c.getSystemService(Context.ALARM_SERVICE); }
 
     private static void setClock(Context c, long t, PendingIntent p) {
-        PendingIntent show = PendingIntent.getActivity(c, 0, new Intent(c, AlarmActivity.class),
+        PendingIntent show = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try { am(c).setAlarmClock(new AlarmManager.AlarmClockInfo(t, show), p); }
         catch (SecurityException e) { am(c).set(AlarmManager.RTC_WAKEUP, t, p); }

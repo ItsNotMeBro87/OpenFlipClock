@@ -28,11 +28,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".CreditActivity" android:label="Credit" />
-        <activity
-            android:name=".AlarmActivity"
-            android:label="Alarms"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity
             android:name=".AlarmRingActivity"
             android:theme="@style/AppMain"

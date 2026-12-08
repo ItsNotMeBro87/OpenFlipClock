@@ -31,7 +31,7 @@ import java.util.Locale;
 
 /** Builds the rows of each in-app sheet. Every sheet lives inside the clock screen (no separate pages). */
 final class Panels {
-    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4, K_LAPS = 5;
+    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4, K_LAPS = 5, K_ALARMS = 6;
     static final String[] DATE_FMT = {"yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd", "d MMM yyyy", "EEE, d MMM"};
 
     interface PageBuilder { void build(LinearLayout col); }
@@ -42,7 +42,7 @@ final class Panels {
         void pickImage();
         void rebuild();
         void reset();
-        void about();
+        void editAlarm(Alarms.Alarm al, boolean isNew);
         void screensaver();
         void push(String title, PageBuilder b);
         void pushView(String title, View v);
@@ -57,6 +57,7 @@ final class Panels {
             case K_PF: return "Pomodoro / Flowmodoro";
             case K_SW: return "Stopwatch / Timer";
             case K_LAPS: return "Laps";
+            case K_ALARMS: return "Alarms";
             default: return "Settings";
         }
     }
@@ -68,6 +69,7 @@ final class Panels {
             case K_PF: pf(c, col, a); break;
             case K_SW: sw(c, col, a); break;
             case K_LAPS: laps(c, col, a); break;
+            case K_ALARMS: alarms(c, col, a); break;
             default: global(c, col, a);
         }
     }
@@ -201,13 +203,13 @@ final class Panels {
         }
         col.addView(UI.button(c, "Set up screensaver…", new View.OnClickListener() { public void onClick(View v) { a.screensaver(); } }));
 
-        col.addView(UI.label(c, "Alarms", true));
-        col.addView(UI.check(c, "Vibrate when alarm rings", "al_vib", false));
-        col.addView(UI.choiceRow(c, "Snooze length", new String[]{"5 minutes", "10 minutes", "15 minutes"}, "al_snz", 1, null));
-
         col.addView(UI.label(c, "General", true));
         col.addView(UI.check(c, "Reduce animations", "reduce_anim", false));
-        col.addView(UI.button(c, "About OpenFlipClock", new View.OnClickListener() { public void onClick(View v) { a.about(); } }));
+        col.addView(UI.button(c, "About OpenFlipClock", new View.OnClickListener() {
+            public void onClick(View v) {
+                a.push("About", new PageBuilder() { public void build(LinearLayout col) { about(c, col); } });
+            }
+        }));
         col.addView(UI.button(c, "Reset to default", new View.OnClickListener() {
             public void onClick(View v) {
                 UI.dlg(c, true).setTitle("Reset all settings?")
@@ -393,5 +395,117 @@ final class Panels {
         return new View.OnClickListener() {
             public void onClick(View v) { Prefs.put(c, "look", look); UI.changed(); a.rebuild(); }
         };
+    }
+
+    // ------------------------------------------------------------------ alarms
+    static String daysText(int days) {
+        if (days == 0) return "Once";
+        if (days == 127) return "Every day";
+        String[] n = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 7; i++) if (((days >> i) & 1) == 1) sb.append(sb.length() > 0 ? ", " : "").append(n[i]);
+        return sb.toString();
+    }
+
+    private static View alarmCard(final Context c, final Alarms.Alarm al, boolean h24, final Actions a) {
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(UI.dp(c, 18), UI.dp(c, 12), UI.dp(c, 12), UI.dp(c, 12));
+        UI.card(c, row);
+        LinearLayout left = new LinearLayout(c);
+        left.setOrientation(LinearLayout.VERTICAL);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, al.h);
+        cal.set(java.util.Calendar.MINUTE, al.m);
+        TextView t = new TextView(c);
+        t.setText(new SimpleDateFormat(h24 ? "HH:mm" : "h:mm a", Locale.getDefault()).format(cal.getTime()));
+        t.setTextSize(30);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(al.on ? UI.cText : UI.cSub);
+        TextView info = new TextView(c);
+        info.setText(daysText(al.days) + (al.label.isEmpty() ? "" : "  ·  " + al.label));
+        info.setTextSize(13);
+        info.setTextColor(UI.cSub);
+        left.addView(t);
+        left.addView(info);
+        left.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { a.editAlarm(al, false); } });
+        row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.CheckBox on = new android.widget.CheckBox(c);
+        on.setChecked(al.on);
+        on.setButtonTintList(android.content.res.ColorStateList.valueOf(UI.cAccent));
+        on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean isOn) {
+                al.on = isOn;
+                Alarms.put(c, al);
+                Alarms.schedule(c, al);
+                UI.changed();
+                a.rebuild();
+            }
+        });
+        row.addView(on);
+        return row;
+    }
+
+    private static void alarms(final Context c, LinearLayout col, final Actions a) {
+        final List<Alarms.Alarm> list = Alarms.load(c);
+        col.addView(UI.button(c, "+  Add alarm", new View.OnClickListener() {
+            public void onClick(View v) {
+                if (list.size() >= Alarms.MAX) { android.widget.Toast.makeText(c, "Maximum " + Alarms.MAX + " alarms", android.widget.Toast.LENGTH_SHORT).show(); return; }
+                Alarms.Alarm n = new Alarms.Alarm();
+                n.id = Alarms.newId(list);
+                a.editAlarm(n, true);
+            }
+        }));
+        boolean h24 = Prefs.i(c, "hfmt", android.text.format.DateFormat.is24HourFormat(c) ? 1 : 0) == 1;
+        for (Alarms.Alarm al : list) col.addView(alarmCard(c, al, h24, a));
+        if (list.isEmpty()) {
+            TextView t = new TextView(c);
+            t.setText("No alarms yet. Add one, then slide up or down on the flip tiles to set the time.");
+            t.setTextColor(UI.cSub);
+            t.setPadding(UI.dp(c, 6), UI.dp(c, 8), 0, UI.dp(c, 8));
+            col.addView(t);
+        }
+        col.addView(UI.label(c, "Alarm settings", true));
+        col.addView(UI.check(c, "Vibrate when alarm rings", "al_vib", false));
+        col.addView(UI.choiceRow(c, "Snooze length", new String[]{"5 minutes", "10 minutes", "15 minutes"}, "al_snz", 1, null));
+        TextView tip = new TextView(c);
+        tip.setText("Tip: on some phones, allow autostart and set battery usage for OpenFlipClock to \"No restrictions\" so alarms always ring.");
+        tip.setTextSize(12);
+        tip.setTextColor(UI.cSub);
+        tip.setPadding(UI.dp(c, 6), UI.dp(c, 12), 0, 0);
+        col.addView(tip);
+    }
+
+    // ------------------------------------------------------------------ about
+    private static void about(Context c, LinearLayout col) {
+        TextView n = new TextView(c);
+        n.setText("OpenFlipClock");
+        n.setTextSize(28);
+        n.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        n.setTextColor(UI.cText);
+        n.setPadding(UI.dp(c, 6), UI.dp(c, 8), 0, 0);
+        col.addView(n);
+        col.addView(aboutLine(c, UI.VERSION, 15, UI.cSub));
+        col.addView(aboutLine(c, "A lightweight, open-source flip clock for Android 5.0 and above, with Pomodoro, Flowmodoro, stopwatch, timer, alarms, adaptive colors and wallpapers from Wallhaven, Pexels, Bing or your own pictures.", 15, UI.cText));
+        col.addView(UI.label(c, "Author", true));
+        col.addView(aboutLine(c, "itsnotmebro87 and Claude", 16, UI.cText));
+        col.addView(UI.label(c, "License", true));
+        col.addView(aboutLine(c, "GNU General Public License v3.0 (GPLv3)", 16, UI.cText));
+        col.addView(UI.label(c, "Wallpaper sources", true));
+        col.addView(aboutLine(c, "Wallhaven (wallhaven.cc), Pexels (pexels.com) and the Bing daily image. Pictures remain the property of their authors.", 15, UI.cText));
+        col.addView(UI.label(c, "GitHub", true));
+        TextView link = aboutLine(c, "https://github.com/ItsNotMeBro87/OpenFlipClock", 16, UI.cText);
+        link.setLinkTextColor(UI.cAccent);
+        android.text.util.Linkify.addLinks(link, android.text.util.Linkify.WEB_URLS);
+        col.addView(link);
+    }
+
+    private static TextView aboutLine(Context c, String s, int size, int color) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setPadding(UI.dp(c, 6), UI.dp(c, 6), 0, 0);
+        return t;
     }
 }

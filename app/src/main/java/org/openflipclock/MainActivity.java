@@ -1,6 +1,10 @@
 package org.openflipclock;
 
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.content.pm.PackageManager;
+import android.media.RingtoneManager;
+import android.os.Build;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -48,6 +52,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     private View scrim;
     private LinearLayout panel, col;
     private ScrollView scroll;
+    private Alarms.Alarm soundAlarm;
     private FrameLayout body;
     private TextView title;
     private boolean sheetOpen;
@@ -179,6 +184,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     @Override public void openSheet(final int kind) {
         UI.theme(true, v.accent());
         UI.onChange = refreshR;
+        if (kind == Panels.K_ALARMS) ensureAlarmPermissions();
         boolean land = root.getWidth() > root.getHeight();
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.min(UI.dp(this, 560), root.getWidth()),
                 (int) (root.getHeight() * (land ? 0.92f : 0.78f)), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -248,6 +254,52 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
 
     @Override public void switchSheet(int kind) { openSheet(kind); }
 
+    /** Closes the sheet and turns the clock tiles into the alarm editor (slide up/down to set the time). */
+    @Override public void editAlarm(Alarms.Alarm al, boolean isNew) {
+        closeSheet();
+        v.editAlarm(al, isNew);
+    }
+
+    private void ensureAlarmPermissions() {
+        if (Build.VERSION.SDK_INT >= 33 && !Prefs.b(this, "notif_asked", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            Prefs.put(this, "notif_asked", true);
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 3);
+        }
+        if (Build.VERSION.SDK_INT >= 31 && !Prefs.b(this, "exact_asked", false)
+                && !((AlarmManager) getSystemService(Context.ALARM_SERVICE)).canScheduleExactAlarms()) {
+            Prefs.put(this, "exact_asked", true);
+            UI.dlg(this, true).setTitle("Allow exact alarms")
+                .setMessage("Android needs your permission to ring alarms on time.")
+                .setPositiveButton("Open settings", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).setData(Uri.parse("package:" + getPackageName())));
+                    }
+                }).setNegativeButton("Later", null).show();
+        }
+    }
+
+    @Override public void pickSound(final Alarms.Alarm al) {
+        soundAlarm = al;
+        UI.dlg(this, true).setTitle("Alarm sound")
+            .setItems(new String[]{"Default alarm sound", "System sounds…", "Local file…"}, new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    if (which == 0) { al.sound = ""; v.refreshEdit(); }
+                    else if (which == 1) {
+                        Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+                        i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM);
+                        i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+                        if (!al.sound.isEmpty() && !al.sound.equals("file")) i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(al.sound));
+                        startActivityForResult(i, 11);
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.setType("audio/*");
+                        startActivityForResult(Intent.createChooser(i, "Choose sound"), 12);
+                    }
+                }
+            }).show();
+    }
+
     @Override public void rebuild() {
         if (!sheetOpen || stack.isEmpty()) return;
         Page p = stack.get(stack.size() - 1);
@@ -278,6 +330,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
 
     @Override public void onBackPressed() {
         if (sheetOpen) pop();
+        else if (v.isEditing()) v.cancelEdit();
         else if (v.getMode() != FlipClockView.M_CLOCK) v.goPage(1);
         else super.onBackPressed();
     }
@@ -377,10 +430,8 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
-    @Override public void openAlarms() { go(new Intent(this, AlarmActivity.class)); }
     @Override public void openWallhaven() { pushView("Wallhaven", new Browser(this, "wh", this)); }
     @Override public void openSource(boolean pexels) { pushView(pexels ? "Pexels" : "Bing daily", new Browser(this, pexels ? "px" : "bing", this)); }
-    @Override public void about() { go(new Intent(this, CreditActivity.class)); }
 
     @Override public void screensaver() {
         try { go(new Intent(Settings.ACTION_DREAM_SETTINGS)); }
@@ -395,6 +446,31 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if ((req == 11 || req == 12) && res == RESULT_OK && data != null && soundAlarm != null) {
+            if (req == 11) {
+                Uri u = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                soundAlarm.sound = u == null ? "" : u.toString();
+                v.refreshEdit();
+            } else if (data.getData() != null) {
+                final Uri su = data.getData();
+                final Alarms.Alarm al = soundAlarm;
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            byte[] bytes = Img.readAll(getContentResolver().openInputStream(su));
+                            java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "alarm_" + al.id + ".snd"));
+                            o.write(bytes);
+                            o.close();
+                            al.sound = "file";
+                            runOnUiThread(new Runnable() { public void run() { v.refreshEdit(); } });
+                        } catch (Exception e) {
+                            runOnUiThread(new Runnable() { public void run() { Toast.makeText(MainActivity.this, "Could not import sound", Toast.LENGTH_LONG).show(); } });
+                        }
+                    }
+                }).start();
+            }
+            return;
+        }
         if (req != 1 || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri u = data.getData();
         final Context c = getApplicationContext();
