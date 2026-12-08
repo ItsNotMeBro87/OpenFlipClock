@@ -10,8 +10,8 @@ android {
         applicationId 'org.openflipclock'
         minSdk 21
         targetSdk 34
-        versionCode 4
-        versionName '0.2.2-beta'
+        versionCode 5
+        versionName '0.3.0-beta'
     }
 
     signingConfigs {

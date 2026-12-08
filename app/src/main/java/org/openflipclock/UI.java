@@ -2,23 +2,64 @@ package org.openflipclock;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.*;
 
-/** Small helpers so the settings screens stay plain framework widgets (light on RAM/APK size). */
+/**
+ * Small widget helpers. When {@link #dark} is on (in-app sheets) rows become rounded dark "cards" tinted with
+ * the clock's accent colour; the old full-screen activities keep the plain light style.
+ */
 final class UI {
-    static final String VERSION = "v0.2.2 Beta";
+    static final String VERSION = "v0.3.0 Beta";
 
     interface IntCb { void run(int v); }
 
+    static boolean dark = false;
+    static int cText = 0xFF212121, cSub = 0xFF757575, cAccent = 0xFF00796B;
+    static Runnable onChange;
+
+    static void theme(boolean d, int accent) {
+        dark = d;
+        if (d) { cText = 0xFFFFFFFF; cSub = 0xFF9AA0A6; cAccent = accent; }
+        else { cText = 0xFF212121; cSub = 0xFF757575; cAccent = 0xFF00796B; }
+    }
+
+    static void changed() { if (onChange != null) onChange.run(); }
+
+    static AlertDialog.Builder dlg(Context c, boolean dk) {
+        return dk ? new AlertDialog.Builder(c, AlertDialog.THEME_DEVICE_DEFAULT_DARK) : new AlertDialog.Builder(c);
+    }
+
     static int dp(Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density + .5f); }
+
+    private static void card(Context c, View v) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0x16FFFFFF);
+        g.setCornerRadius(dp(c, 20));
+        v.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(c, 8);
+        v.setLayoutParams(lp);
+    }
 
     static TextView label(Context c, String t, boolean header) {
         TextView tv = new TextView(c);
         tv.setText(t);
-        if (header) { tv.setTextSize(15); tv.setAllCaps(true); tv.setTextColor(0xFF00796B); tv.setPadding(0, dp(c, 20), 0, dp(c, 4)); }
-        else { tv.setTextSize(16); tv.setPadding(0, dp(c, 8), 0, 0); }
+        if (header) {
+            tv.setTextSize(13);
+            tv.setAllCaps(true);
+            tv.setLetterSpacing(0.08f);
+            tv.setTextColor(dark ? cAccent : 0xFF00796B);
+            tv.setPadding(dark ? dp(c, 6) : 0, dp(c, 20), 0, dp(c, 8));
+        } else {
+            tv.setTextSize(16);
+            if (dark) tv.setTextColor(cText);
+            tv.setPadding(0, dp(c, 8), 0, 0);
+        }
         return tv;
     }
 
@@ -28,8 +69,18 @@ final class UI {
         CheckBox cb = new CheckBox(c);
         cb.setText(t);
         cb.setChecked(Prefs.b(c, k, d));
+        if (dark) {
+            cb.setTextColor(cText);
+            cb.setButtonTintList(ColorStateList.valueOf(cAccent));
+            cb.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+            card(c, cb);
+        }
         cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton b, boolean on) { Prefs.put(c, k, on); if (after != null) after.run(); }
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                Prefs.put(c, k, on);
+                changed();
+                if (after != null) after.run();
+            }
         });
         return cb;
     }
@@ -47,28 +98,21 @@ final class UI {
         return sp;
     }
 
-    static LinearLayout seek(final Context c, final String t, final String k, int max, int d, final String unit) {
-        LinearLayout l = new LinearLayout(c);
-        l.setOrientation(LinearLayout.VERTICAL);
-        final TextView tv = label(c, "", false);
-        SeekBar sb = new SeekBar(c);
-        sb.setMax(max);
-        sb.setProgress(Prefs.i(c, k, d));
-        tv.setText(t + ": " + sb.getProgress() + unit);
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean u) { tv.setText(t + ": " + p + unit); }
-            public void onStartTrackingTouch(SeekBar s) { }
-            public void onStopTrackingTouch(SeekBar s) { Prefs.put(c, k, s.getProgress()); }
-        });
-        l.addView(tv);
-        l.addView(sb);
-        return l;
-    }
-
     static Button button(Context c, String t, View.OnClickListener l) {
         Button b = new Button(c);
         b.setText(t);
         b.setOnClickListener(l);
+        if (dark) {
+            b.setAllCaps(false);
+            b.setTextColor(cText);
+            GradientDrawable g = new GradientDrawable();
+            g.setColor((cAccent & 0x00FFFFFF) | 0x40000000);
+            g.setCornerRadius(dp(c, 24));
+            b.setBackground(g);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 48));
+            lp.bottomMargin = dp(c, 8);
+            b.setLayoutParams(lp);
+        }
         return b;
     }
 
@@ -77,35 +121,42 @@ final class UI {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.VERTICAL);
         int p = dp(c, 12);
-        r.setPadding(0, p, 0, p);
-        TypedValue tv = new TypedValue();
-        if (c.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) r.setBackgroundResource(tv.resourceId);
         TextView t = new TextView(c);
         t.setText(title);
         t.setTextSize(16);
-        t.setTextColor(0xFF212121);
+        t.setTextColor(cText);
         TextView v = new TextView(c);
         v.setText(value);
         v.setTextSize(13);
-        v.setTextColor(0xFF757575);
+        v.setTextColor(cSub);
         r.addView(t);
         r.addView(v);
         r.setClickable(true);
+        if (dark) {
+            r.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
+            card(c, r);
+        } else {
+            r.setPadding(0, p, 0, p);
+            TypedValue tv = new TypedValue();
+            if (c.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) r.setBackgroundResource(tv.resourceId);
+        }
         return r;
     }
 
     static void setValue(LinearLayout r, String s) { ((TextView) r.getChildAt(1)).setText(s); }
 
     static View choiceRow(final Context c, final String title, final String[] items, final String key, final int def, final IntCb cb) {
+        final boolean dk = dark;
         final LinearLayout r = row(c, title, items[Math.min(items.length - 1, Prefs.i(c, key, def))]);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                new AlertDialog.Builder(c).setTitle(title)
-                    .setSingleChoiceItems(items, Math.min(items.length - 1, Prefs.i(c, key, def)), new android.content.DialogInterface.OnClickListener() {
-                        public void onClick(android.content.DialogInterface d, int w) {
+                dlg(c, dk).setTitle(title)
+                    .setSingleChoiceItems(items, Math.min(items.length - 1, Prefs.i(c, key, def)), new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
                             Prefs.put(c, key, w);
                             setValue(r, items[w]);
                             d.dismiss();
+                            changed();
                             if (cb != null) cb.run(w);
                         }
                     }).setNegativeButton("Cancel", null).show();
@@ -115,6 +166,8 @@ final class UI {
     }
 
     static View sliderRow(final Context c, final String title, final String key, final int max, final int def, final String unit) {
+        final boolean dk = dark;
+        final int accent = cAccent;
         final LinearLayout r = row(c, title, Prefs.i(c, key, def) + unit);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -127,6 +180,10 @@ final class UI {
                 final SeekBar sb = new SeekBar(c);
                 sb.setMax(max);
                 sb.setProgress(Prefs.i(c, key, def));
+                if (dk) {
+                    sb.setProgressTintList(ColorStateList.valueOf(accent));
+                    sb.setThumbTintList(ColorStateList.valueOf(accent));
+                }
                 tv.setText(sb.getProgress() + unit);
                 sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(SeekBar s, int pr, boolean u) { tv.setText(pr + unit); }
@@ -135,11 +192,12 @@ final class UI {
                 });
                 l.addView(tv);
                 l.addView(sb);
-                new AlertDialog.Builder(c).setTitle(title).setView(l)
-                    .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() {
-                        public void onClick(android.content.DialogInterface d, int w) {
+                dlg(c, dk).setTitle(title).setView(scroll(c, l))
+                    .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
                             Prefs.put(c, key, sb.getProgress());
                             setValue(r, sb.getProgress() + unit);
+                            changed();
                         }
                     }).setNegativeButton("Cancel", null).show();
             }
@@ -150,6 +208,7 @@ final class UI {
     static String colorName(int v) { return v == 0 ? "Automatic" : String.format("#%06X", v & 0xFFFFFF); }
 
     static View colorRow(final Context c, final String title, final String key) {
+        final boolean dk = dark;
         final LinearLayout r = row(c, title, colorName(Prefs.i(c, key, 0)));
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -158,19 +217,19 @@ final class UI {
                 int p = dp(c, 16);
                 l.setPadding(p, p, p, p);
                 l.addView(cp, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-                ScrollView sv = new ScrollView(c);   // scrollable, so it still fits in landscape
-                sv.addView(l);
-                new AlertDialog.Builder(c).setTitle(title).setView(sv)
-                    .setPositiveButton("Select", new android.content.DialogInterface.OnClickListener() {
-                        public void onClick(android.content.DialogInterface d, int w) {
+                dlg(c, dk).setTitle(title).setView(scroll(c, l))   // scrollable, so it still fits in landscape
+                    .setPositiveButton("Select", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
                             Prefs.put(c, key, cp.getColor());
                             setValue(r, colorName(cp.getColor()));
+                            changed();
                         }
                     })
-                    .setNeutralButton("Automatic", new android.content.DialogInterface.OnClickListener() {
-                        public void onClick(android.content.DialogInterface d, int w) {
+                    .setNeutralButton("Automatic", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
                             Prefs.put(c, key, 0);
                             setValue(r, colorName(0));
+                            changed();
                         }
                     })
                     .setNegativeButton("Cancel", null).show();
@@ -187,7 +246,11 @@ final class UI {
             public void onClick(View v) {
                 int cur = Prefs.i(c, key, def);
                 new android.app.TimePickerDialog(c, new android.app.TimePickerDialog.OnTimeSetListener() {
-                    public void onTimeSet(TimePicker tp, int h, int m) { Prefs.put(c, key, h * 60 + m); setValue(r, hm(h * 60 + m)); }
+                    public void onTimeSet(TimePicker tp, int h, int m) {
+                        Prefs.put(c, key, h * 60 + m);
+                        setValue(r, hm(h * 60 + m));
+                        changed();
+                    }
                 }, cur / 60, cur % 60, true).show();
             }
         });

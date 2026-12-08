@@ -121,4 +121,68 @@ final class Timers {
         Prefs.put(c, "tm_ftotal", 0L);
         return total;
     }
+
+    // ---------------- Stopwatch: state 0 idle, 1 running, 2 paused ----------------
+    private static String two(long v) { return v < 10 ? "0" + v : "" + v; }
+    static String fmt(long ms) {
+        long s = ms / 1000;
+        return s >= 3600 ? (s / 3600) + ":" + two(s % 3600 / 60) + ":" + two(s % 60) : two(s / 60) + ":" + two(s % 60);
+    }
+    static int swState(Context c) { return Prefs.i(c, "sw_state", 0); }
+    static long swElapsed(Context c, long now) {
+        long acc = Prefs.l(c, "sw_acc", 0);
+        return swState(c) == 1 ? acc + (now - Prefs.l(c, "sw_start", now)) : acc;
+    }
+    static void swStartPause(Context c, long now) {
+        if (swState(c) == 1) { Prefs.put(c, "sw_acc", swElapsed(c, now)); Prefs.put(c, "sw_state", 2); }
+        else { Prefs.put(c, "sw_start", now); Prefs.put(c, "sw_state", 1); }
+    }
+    static void swLap(Context c, long now) {
+        if (swState(c) == 0) return;
+        String l = Prefs.s(c, "sw_laps", "");
+        Prefs.put(c, "sw_laps", l + (l.isEmpty() ? "" : ",") + swElapsed(c, now));
+    }
+    static void swReset(Context c) {
+        Prefs.put(c, "sw_state", 0);
+        Prefs.put(c, "sw_acc", 0L);
+        Prefs.put(c, "sw_laps", "");
+    }
+    static String lapLine(Context c) {
+        String l = Prefs.s(c, "sw_laps", "");
+        if (l.isEmpty()) return "";
+        try {
+            String[] p = l.split(",");
+            int n = p.length;
+            long last = Long.parseLong(p[n - 1]), prev = n > 1 ? Long.parseLong(p[n - 2]) : 0;
+            return "Lap " + n + "  " + fmt(last) + "  (+" + fmt(last - prev) + ")";
+        } catch (Exception e) { return ""; }
+    }
+
+    // ---------------- Timer: state 0 idle, 1 running, 2 paused, 3 done ----------------
+    static int tmState(Context c) { return Prefs.i(c, "tm_tstate", 0); }
+    static long tmSetSec(Context c) { return Prefs.l(c, "tm_tset", 300); }
+    static long tmRemaining(Context c, long now) {
+        int s = tmState(c);
+        if (s == 1) return Prefs.l(c, "tm_tend", now) - now;
+        if (s == 2) return Prefs.l(c, "tm_trem", 0);
+        if (s == 3) return 0;
+        return tmSetSec(c) * 1000L;
+    }
+    static void tmStartPause(Context c, long now) {
+        int s = tmState(c);
+        if (s == 1) { Prefs.put(c, "tm_trem", Prefs.l(c, "tm_tend", now) - now); Prefs.put(c, "tm_tstate", 2); }
+        else if (s == 2) { Prefs.put(c, "tm_tend", now + Prefs.l(c, "tm_trem", 0)); Prefs.put(c, "tm_tstate", 1); }
+        else { Prefs.put(c, "tm_tend", now + tmSetSec(c) * 1000L); Prefs.put(c, "tm_tstate", 1); }
+    }
+    static void tmReset(Context c) { Prefs.put(c, "tm_tstate", 0); }
+    static boolean tmAdvance(Context c, long now) {
+        if (tmState(c) == 1 && now >= Prefs.l(c, "tm_tend", 0)) { Prefs.put(c, "tm_tstate", 3); return true; }
+        return false;
+    }
+    /** Slide on the tiles: minutes +-1, seconds +-5. */
+    static void tmAdjust(Context c, boolean minutes, int dir) {
+        long set = tmSetSec(c), m = set / 60, s = set % 60;
+        if (minutes) m = Math.max(0, Math.min(99, m + dir)); else s = Math.max(0, Math.min(55, (s / 5) * 5 + dir * 5));
+        Prefs.put(c, "tm_tset", Math.max(5L, m * 60 + s));
+    }
 }

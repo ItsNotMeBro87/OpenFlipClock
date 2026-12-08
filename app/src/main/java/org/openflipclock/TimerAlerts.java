@@ -38,6 +38,8 @@ final class TimerAlerts {
         if (s != 0 && !Timers.pPaused(c))
             set(c, 1, Prefs.l(c, "tm_pend", 0), s == 1 ? "Focus finished. Time for a break." : "Break over. Ready to focus?");
         else cancel(c, 1);
+        if (Timers.tmState(c) == 1) set(c, 3, Prefs.l(c, "tm_tend", 0), "Timer finished.");
+        else cancel(c, 3);
         if (Timers.fState(c) == 2) set(c, 2, Prefs.l(c, "tm_fend", 0), "Flowmodoro break time is over.");
         else cancel(c, 2);
     }

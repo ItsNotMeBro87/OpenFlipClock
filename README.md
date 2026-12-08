@@ -34,3 +34,8 @@ Planned for v0.2.2: Pexels and Bing daily wallpaper sources.
 Pexels (own free API key) and Bing daily image sources, scrollable drawer and dialogs (landscape),
 color picker laid out side by side in landscape, timer buttons position option (bottom/left/right in landscape),
 size sliders up to 130%.
+
+## v0.3.0 Beta changes
+One-screen app: three swipeable pages (Stopwatch/Timer | FlipClock | Pomodoro/Flowmodoro), tap for an icon bar,
+pinch to resize, hold + drag for brightness, swipe up for in-app settings sheets (no more separate settings page),
+rounded modern style, page transitions, stopwatch and timer, wallpaper library storage (recent 20 + stars).

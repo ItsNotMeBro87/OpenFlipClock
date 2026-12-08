@@ -181,6 +181,7 @@ public class WallhavenActivity extends Activity {
                 try {
                     Wallhaven.downloadAsBackground(c, it.path);
                     Prefs.put(c, "look", Prefs.A_WALLHAVEN);
+                    Library.record(c, "bg_wh.jpg");
                     runOnUiThread(new Runnable() {
                         public void run() { Toast.makeText(WallhavenActivity.this, "Wallpaper set", Toast.LENGTH_SHORT).show(); finish(); }
                     });

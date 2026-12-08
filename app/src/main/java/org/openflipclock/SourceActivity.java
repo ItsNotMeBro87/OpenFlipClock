@@ -205,6 +205,7 @@ public class SourceActivity extends Activity {
                 try {
                     Sources.download(c, it, Prefs.bgFile(look));
                     Prefs.put(c, "look", look);
+                    Library.record(c, Prefs.bgFile(look));
                     runOnUiThread(new Runnable() {
                         public void run() { Toast.makeText(SourceActivity.this, "Wallpaper set", Toast.LENGTH_SHORT).show(); finish(); }
                     });

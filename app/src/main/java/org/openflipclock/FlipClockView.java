@@ -18,56 +18,99 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** Clock, Pomodoro and Flowmodoro are all drawn by this one View. It redraws only when something changes. */
+/**
+ * One view draws everything: the three pages (Stopwatch/Timer | FlipClock | Pomodoro/Flowmodoro), the icon bar,
+ * the page dots and the gestures. It only redraws when something changes.
+ */
 public class FlipClockView extends View {
-    public interface Host { void openDrawer(); }
+    public interface Host {
+        void openSheet(int kind);
+        void openAlarms();
+        void brightness(int percent, boolean commit);
+    }
+
+    public static final int M_CLOCK = 0, M_POMO = 1, M_FLOW = 2, M_STOP = 3, M_TIMER = 4;
 
     public Host host;
     public long rev = -1;
-    public boolean dream;   // screensaver mode: always the plain clock
-    private static final int FLIP_MS = 420;
-    private static final int B_PRESET = 1, B_START = 2, B_SKIP = 3, B_STOP = 4, B_FLOW = 5, B_FEND = 6;
+    public boolean dream;   // screensaver: always the plain clock, no touch
+
+    private static final int FLIP_MS = 420, TRANS_MS = 300, BAR_MS = 240, HOLD_MS = 380;
+    private static final int B_PRESET = 1, B_START = 2, B_SKIP = 3, B_STOP = 4, B_FLOW = 5, B_FEND = 6,
+            B_SWGO = 7, B_LAP = 8, B_SWRST = 9, B_TGO = 10, B_TRST = 11;
+    private static final int A_SET_CLOCK = 1, A_ALARM = 2, A_APPEAR = 3, A_GLOBAL = 4, A_SET_PF = 5, A_SET_SW = 6;
+    private static final int IC_GEAR = 1, IC_BELL = 2, IC_IMAGE = 3, IC_SLIDERS = 4, IC_TOMATO = 5, IC_WAVE = 6, IC_WATCH = 7, IC_GLASS = 8, IC_SUN = 9;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float dp;
+    private final int slop;
     private int look, pos, blurR, hfmt, mode, ovBg, ovTile, ovDigit, btnPos;
-    private boolean showDate, showSec, showBat, shift;
-    private float tileAlpha = 1f, cornerR, sizeClock = 1f, sizeTimer = 1f;
-    private String bellText = "";
-    private final Path cornerPath = new Path();
-    private final Paint blackP = new Paint();
+    private boolean showDate, showDay, showSec, showBat, shift, reduceAnim;
+    private float tileAlpha = 1f, cornerR, sizeClock = 1f, sizeTimer = 1f, sizeSw = 1f;
     private SimpleDateFormat fmtDate, fmtDay, fmtSmall;
-    private int tileColor = 0xFF212121, digitColor = 0xFFB0B0B0, hudColor = 0xFFFFFFFF, drawDigit = 0xFFB0B0B0;
+    private int tileColor = 0xFF212121, digitColor = 0xFFB0B0B0, hudColor = 0xFFFFFFFF, drawDigit = 0xFFB0B0B0, accent = 0xFF80CBC4;
     private Bitmap src, bg, blurBmp;
+    private String bellText = "";
 
     private String t1Now = "", t2Now = "", t1Old = "", t2Old = "", u1 = "", u2 = "", ampm = "", sec = "",
-            dateS = "", dayS = "", smallTime = "", minKey = "", stateLabel = "";
+            dateS = "", dayS = "", smallTime = "", minKey = "", stateLabel = "", lineText = "";
     private int stateColor = 0xFFFFFFFF, rounds;
-    private boolean overrun, overrunBeeped;
+    private boolean overrun, redDigits, overrunBeeped;
     private long flipStart = 0;
     private boolean f1, f2;
     private int batPct = -1;
-    private boolean charging, batRegistered, menuVisible;
+    private boolean charging, batRegistered;
     private int shiftDx, shiftDy;
-    private float downX, downY;
-    private boolean edge, swiped;
+
+    // page transition
+    private long transStart = 0;
+    private int transDir, pendingMode = -1;
+    // icon bar
+    private boolean barVisible;
+    private long barAnimStart = 0;
+    // gestures
+    private final ScaleGestureDetector sgd;
+    private float downX, downY, lastY, pinchBase, brightF, slideAcc;
+    private long downT, brightUntil;
+    private boolean moved, holdMode, gestureDead, slideActive;
+    private int slideTile, pressedId, brightPct = 100;
 
     private final Paint digit = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint small = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tileP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint btnP = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint iconP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint imgP = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final RectF hr = new RectF(), mr = new RectF(), full = new RectF(), menuRect = new RectF(), dstR = new RectF();
+    private final Paint blackP = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF hr = new RectF(), mr = new RectF(), full = new RectF(), dstR = new RectF(), barBg = new RectF();
     private final Rect srcR = new Rect();
     private final RectF[] btn = {new RectF(), new RectF(), new RectF(), new RectF()};
-    private final int[] btnId = new int[4];
-    private int nBtn;
-    private final Path clipPath = new Path();
+    private final RectF[] tgl = {new RectF(), new RectF()};
+    private final RectF[] dot = {new RectF(), new RectF(), new RectF()};
+    private final RectF[] barR = {new RectF(), new RectF(), new RectF(), new RectF()};
+    private final int[] btnId = new int[4], barAct = new int[4];
+    private int nBtn, nBar;
+    private boolean hasTgl;
+    private final Path clipPath = new Path(), cornerPath = new Path();
     private float corner, digitOff, splitGap;
 
     private final Runnable tickR = new Runnable() { public void run() { tick(); } };
-    private final Runnable hideMenu = new Runnable() { public void run() { menuVisible = false; invalidate(); } };
+    private final Runnable hideBarR = new Runnable() { public void run() { showBar(false); } };
+    private final Runnable switchR = new Runnable() { public void run() { if (pendingMode >= 0) { int m = pendingMode; pendingMode = -1; setMode(m); } } };
+    private final Runnable invalR = new Runnable() { public void run() { invalidate(); } };
+    private final Runnable holdR = new Runnable() {
+        public void run() {
+            if (moved || gestureDead) return;
+            holdMode = true;
+            pressedId = 0;
+            brightF = Prefs.i(getContext(), "bright", 100);
+            brightPct = (int) brightF;
+            brightUntil = SystemClock.uptimeMillis() + 1300;
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            invalidate();
+        }
+    };
     private final BroadcastReceiver batR = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
             int l = i.getIntExtra("level", -1), s = i.getIntExtra("scale", 100);
@@ -81,14 +124,42 @@ public class FlipClockView extends View {
     public FlipClockView(Context c) {
         super(c);
         dp = c.getResources().getDisplayMetrics().density;
+        slop = ViewConfiguration.get(c).getScaledTouchSlop();
         digit.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         digit.setTextAlign(Paint.Align.CENTER);
         small.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         hudP.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         btnP.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         blackP.setColor(0xFF000000);
-        blackP.setAntiAlias(true);
+        sgd = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScaleBegin(ScaleGestureDetector d) {
+                gestureDead = true;
+                handler.removeCallbacks(holdR);
+                pinchBase = getScale();
+                return true;
+            }
+            @Override public boolean onScale(ScaleGestureDetector d) {
+                pinchBase = Math.max(0.5f, Math.min(1.3f, pinchBase * d.getScaleFactor()));
+                setScale(pinchBase);
+                doLayout(getWidth(), getHeight());
+                invalidate();
+                return true;
+            }
+            @Override public void onScaleEnd(ScaleGestureDetector d) {
+                Prefs.put(getContext(), sizeKey(), Math.round(pinchBase * 100));
+            }
+        });
     }
+
+    // ------------------------------------------------------------ public helpers
+    public int getMode() { return mode; }
+    public int accent() { return accent; }
+    public int tileCol() { return tileColor; }
+
+    private int curPage() { return mode == M_CLOCK ? 1 : (mode <= M_FLOW ? 2 : 0); }
+    private float getScale() { return mode == M_CLOCK ? sizeClock : (mode <= M_FLOW ? sizeTimer : sizeSw); }
+    private void setScale(float s) { if (mode == M_CLOCK) sizeClock = s; else if (mode <= M_FLOW) sizeTimer = s; else sizeSw = s; }
+    private String sizeKey() { return mode == M_CLOCK ? "size_clock" : (mode <= M_FLOW ? "size_timer" : "size_sw"); }
 
     // ------------------------------------------------------------ config
     private void readPrefs() {
@@ -97,27 +168,31 @@ public class FlipClockView extends View {
         mode = Prefs.i(c, "mode", 0);
         hfmt = Prefs.i(c, "hfmt", DateFormat.is24HourFormat(c) ? 1 : 0);
         showDate = Prefs.b(c, "date", true);
+        showDay = Prefs.b(c, "day", true);
         showSec = Prefs.b(c, "sec", true);
         showBat = Prefs.b(c, "bat", false);
         shift = Prefs.b(c, "shift", true);
+        reduceAnim = Prefs.b(c, "reduce_anim", false);
         pos = Prefs.i(c, "pos", 0);
         tileAlpha = 1f - Prefs.i(c, "trans", 0) / 100f;
         blurR = Prefs.i(c, "blur", 8);
         ovBg = Prefs.i(c, "col_bg", 0);
         ovTile = Prefs.i(c, "col_tile", 0);
         ovDigit = Prefs.i(c, "col_digit", 0);
-        btnPos = Prefs.i(c, "tm_btnpos", 0);   // landscape timer buttons: 0 bottom, 1 left, 2 right
+        btnPos = Prefs.i(c, "tm_btnpos", 0);
+        cornerR = Prefs.i(c, "disp_radius", 0) * dp;
+        sizeClock = Math.min(1.3f, Math.max(0.5f, Prefs.i(c, "size_clock", 100) / 100f));
+        sizeTimer = Math.min(1.3f, Math.max(0.5f, Prefs.i(c, "size_timer", 100) / 100f));
+        sizeSw = Math.min(1.3f, Math.max(0.5f, Prefs.i(c, "size_sw", 100) / 100f));
+        if (dream) mode = M_CLOCK;
         try { fmtDate = new SimpleDateFormat(Prefs.s(c, "datefmt", "yyyy/MM/dd"), Locale.getDefault()); }
         catch (IllegalArgumentException e) { fmtDate = new SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()); }
         fmtDay = new SimpleDateFormat("EEEE", Locale.getDefault());
         fmtSmall = new SimpleDateFormat(hfmt == 1 ? "HH:mm" : "h:mm a", Locale.getDefault());
-        cornerR = Prefs.i(c, "disp_radius", 0) * dp;
-        sizeClock = Math.min(1.3f, Math.max(0.5f, Prefs.i(c, "size_clock", 100) / 100f));
-        sizeTimer = Math.min(1.3f, Math.max(0.5f, Prefs.i(c, "size_timer", 100) / 100f));
-        if (dream) mode = 0;
         minKey = "";
     }
 
+    /** Heavy: re-reads settings and rebuilds the background picture. */
     public void reload() {
         readPrefs();
         rev = Prefs.rev(getContext());
@@ -136,11 +211,21 @@ public class FlipClockView extends View {
         }).start();
     }
 
+    /** Light: re-reads settings and re-lays out (sizes, corner radius, toggles...) without touching the picture. */
+    public void applyPrefs() {
+        readPrefs();
+        t1Now = "";
+        doLayout(getWidth(), getHeight());
+        tick();
+    }
+
     public void setMode(int m) {
         mode = m;
         Prefs.put(getContext(), "mode", m);
         t1Now = "";
         overrunBeeped = false;
+        barVisible = false;
+        barAnimStart = 0;
         doLayout(getWidth(), getHeight());
         tick();
     }
@@ -157,6 +242,10 @@ public class FlipClockView extends View {
 
     public void stop() {
         handler.removeCallbacksAndMessages(null);
+        barVisible = false;
+        barAnimStart = 0;
+        transStart = 0;
+        if (pendingMode >= 0) { int m = pendingMode; pendingMode = -1; mode = m; Prefs.put(getContext(), "mode", m); }
         if (batRegistered) {
             try { getContext().unregisterReceiver(batR); } catch (Exception ignored) { }
             batRegistered = false;
@@ -165,14 +254,80 @@ public class FlipClockView extends View {
 
     @Override protected void onDetachedFromWindow() { stop(); super.onDetachedFromWindow(); }
 
+    // ------------------------------------------------------------ page navigation
+    public void goPage(int p) {
+        p = Math.max(0, Math.min(2, p));
+        int cur = curPage();
+        if (p == cur) return;
+        Context c = getContext();
+        int target = p == 1 ? M_CLOCK : (p == 2 ? (Prefs.i(c, "pf_sub", 0) == 0 ? M_POMO : M_FLOW) : (Prefs.i(c, "st_sub", 0) == 0 ? M_STOP : M_TIMER));
+        animateMode(target, p > cur ? 1 : -1);
+    }
+
+    private void setSub(int i) {
+        if (mode == M_CLOCK) return;
+        boolean pf = mode <= M_FLOW;
+        int target = pf ? (i == 0 ? M_POMO : M_FLOW) : (i == 0 ? M_STOP : M_TIMER);
+        if (target == mode) return;
+        Prefs.put(getContext(), pf ? "pf_sub" : "st_sub", i);
+        animateMode(target, 0);
+    }
+
+    private void animateMode(int target, int dir) {
+        handler.removeCallbacks(hideBarR);
+        showBar(false);
+        if (reduceAnim) { setMode(target); return; }
+        transStart = SystemClock.uptimeMillis();
+        transDir = dir;
+        pendingMode = target;
+        handler.removeCallbacks(switchR);
+        handler.postDelayed(switchR, (long) (TRANS_MS * 0.4f));
+        invalidate();
+    }
+
+    // ------------------------------------------------------------ icon bar
+    private void showBar(boolean v) {
+        if (v == barVisible) return;
+        barVisible = v;
+        barAnimStart = reduceAnim ? 0 : SystemClock.uptimeMillis();
+        handler.removeCallbacks(hideBarR);
+        if (v) handler.postDelayed(hideBarR, 5000);
+        invalidate();
+    }
+
+    private void touchBar() {
+        if (barVisible) { handler.removeCallbacks(hideBarR); handler.postDelayed(hideBarR, 5000); }
+    }
+
+    private float barProgress() {
+        if (barAnimStart == 0) return barVisible ? 1f : 0f;
+        float t = (SystemClock.uptimeMillis() - barAnimStart) / (float) BAR_MS;
+        if (t >= 1f) { barAnimStart = 0; return barVisible ? 1f : 0f; }
+        postInvalidateOnAnimation();
+        if (barVisible) { t -= 1f; return t * t * (2.5f * t + 1.5f) + 1f; }   // ease-out-back: slight bounce
+        return 1f - t * t;
+    }
+
+    private void barAction(int id) {
+        showBar(false);
+        if (host == null) return;
+        switch (id) {
+            case A_SET_CLOCK: host.openSheet(Panels.K_CLOCK); break;
+            case A_ALARM: host.openAlarms(); break;
+            case A_APPEAR: host.openSheet(Panels.K_APPEARANCE); break;
+            case A_SET_PF: host.openSheet(Panels.K_PF); break;
+            case A_SET_SW: host.openSheet(Panels.K_SW); break;
+            default: host.openSheet(Panels.K_GLOBAL);
+        }
+    }
+
     // ------------------------------------------------------------ layout
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) { rebuild(); }
 
     private void doLayout(int w, int h) {
         if (w <= 0 || h <= 0) return;
-        boolean land = w > h;
+        boolean land = w > h, tl = mode != M_CLOCK;
         float inset = cornerR * 0.29f;
-        menuRect.set(8 * dp + inset, 8 * dp + inset, 56 * dp + inset, 56 * dp + inset);
         cornerPath.reset();
         if (cornerR > 0) {
             cornerPath.moveTo(0, 0);
@@ -180,16 +335,36 @@ public class FlipClockView extends View {
             cornerPath.arcTo(new RectF(0, 0, 2 * cornerR, 2 * cornerR), 270, -90);
             cornerPath.close();
         }
-        float mg = Math.min(w, h) * (mode == 0 ? 0.05f : 0.035f), gap = mg;
-        float left = 0, right = w, top = 0, bottom = h;
+        for (int i = 0; i < 3; i++) {   // page dots
+            float cx = w / 2f + (i - 1) * 16 * dp, cy = 10 * dp + inset * 0.3f;
+            dot[i].set(cx - 11 * dp, cy - 11 * dp, cx + 11 * dp, cy + 11 * dp);
+        }
+        float mg = Math.min(w, h) * (tl ? 0.035f : 0.05f), gap = mg;
+        float left = 0, right = w, top = 0, bottom = h, btnTop = h;
         nBtn = 0;
-        if (mode != 0) {
-            top = (showBat ? 64 : 56) * dp + inset * 0.5f;
-            int[] ids = mode == 1 ? new int[]{B_PRESET, B_START, B_SKIP, B_STOP} : new int[]{B_FLOW, B_FEND};
-            float[] wt = mode == 1 ? new float[]{1.5f, 1.2f, 1f, 1f} : new float[]{1f, 1f};
+        hasTgl = tl;
+        if (tl) {
+            top = (land ? (showBat ? 64 : 56) : (showBat ? 100 : 92)) * dp + inset * 0.5f;
+            float ts = 40 * dp;
+            if (!land) {   // two round toggle icons, top centre
+                float y0 = 20 * dp + inset * 0.3f;
+                tgl[0].set(w / 2f - ts - 6 * dp, y0, w / 2f - 6 * dp, y0 + ts);
+                tgl[1].set(w / 2f + 6 * dp, y0, w / 2f + 6 * dp + ts, y0 + ts);
+            } else {       // landscape: toggle icons on the left side
+                float x0 = 12 * dp + inset * 0.5f, cy = (top + h) / 2f;
+                tgl[0].set(x0, cy - ts - 6 * dp, x0 + ts, cy - 6 * dp);
+                tgl[1].set(x0, cy + 6 * dp, x0 + ts, cy + 6 * dp + ts);
+                left = 64 * dp;
+            }
+            int[] ids; float[] wt;
+            if (mode == M_POMO) { ids = new int[]{B_PRESET, B_START, B_SKIP, B_STOP}; wt = new float[]{1.5f, 1.2f, 1f, 1f}; }
+            else if (mode == M_FLOW) { ids = new int[]{B_FLOW, B_FEND}; wt = new float[]{1f, 1f}; }
+            else if (mode == M_STOP) { ids = new int[]{B_SWGO, B_LAP, B_SWRST}; wt = new float[]{1.3f, 1f, 1f}; }
+            else { ids = new int[]{B_TGO, B_TRST}; wt = new float[]{1.3f, 1f}; }
             float bh = 44 * dp, g = 8 * dp;
             if (!land || btnPos == 0) {   // buttons in a row at the bottom (always in portrait)
                 float by = h - 20 * dp - bh - inset * 0.5f, rowW = Math.min(w - 2 * mg, 520 * dp), x = (w - rowW) / 2f, sum = 0;
+                btnTop = by;
                 bottom = by - 14 * dp;
                 for (float v : wt) sum += v;
                 float usable = rowW - g * (ids.length - 1);
@@ -200,11 +375,11 @@ public class FlipClockView extends View {
                     x += bw + g;
                 }
             } else {                      // landscape: buttons in a column on the left or right
-                float colW = 170 * dp;
+                float colW = 170 * dp, baseLeft = left;
                 boolean leftSide = btnPos == 1;
-                if (leftSide) left = colW; else right = w - colW;
-                float bx0 = leftSide ? 12 * dp + inset * 0.5f : right + 8 * dp;
-                float bx1 = leftSide ? colW - 8 * dp : w - 12 * dp - inset * 0.5f;
+                if (leftSide) left = baseLeft + colW; else right = w - colW;
+                float bx0 = leftSide ? baseLeft + 8 * dp : right + 8 * dp;
+                float bx1 = leftSide ? baseLeft + colW - 8 * dp : w - 12 * dp - inset * 0.5f;
                 float totalH = ids.length * bh + (ids.length - 1) * g;
                 float y = top + Math.max(0, (h - top - mg - totalH) / 2f);
                 for (int i = 0; i < ids.length; i++) {
@@ -215,7 +390,7 @@ public class FlipClockView extends View {
             }
             nBtn = ids.length;
         }
-        float availW = right - left, availH = bottom - top, side, cap, scale = mode == 0 ? sizeClock : sizeTimer;
+        float availW = right - left, availH = bottom - top, side, cap, scale = getScale();
         if (!land) {
             side = Math.max(10, Math.min(availW - 2 * mg, (availH - gap - 2 * mg) / 2f));
             cap = Math.min(w - mg, (h - gap - mg) / 2f);     // sizes above 100% may grow up to the screen edge
@@ -240,6 +415,19 @@ public class FlipClockView extends View {
         digit.getTextBounds("8", 0, 1, b);
         digitOff = -(b.top + b.bottom) / 2f;
         small.setTextSize(side * 0.075f);
+
+        // icon bar (appears on tap)
+        int[] ids = mode == M_CLOCK ? new int[]{A_SET_CLOCK, A_ALARM, A_APPEAR, A_GLOBAL}
+                : (mode <= M_FLOW ? new int[]{A_SET_PF, A_GLOBAL} : new int[]{A_SET_SW, A_GLOBAL});
+        nBar = ids.length;
+        float is = 48 * dp, ig = 8 * dp, pad = 10 * dp, bw = nBar * is + (nBar - 1) * ig + 2 * pad, bh = is + 2 * pad;
+        float bx = (w - bw) / 2f, by = h - 24 * dp - bh - inset * 0.5f;
+        if (tl && (!land || btnPos == 0)) by = btnTop - 12 * dp - bh;
+        barBg.set(bx, by, bx + bw, by + bh);
+        for (int i = 0; i < nBar; i++) {
+            barAct[i] = ids[i];
+            barR[i].set(bx + pad + i * (is + ig), by + pad, bx + pad + i * (is + ig) + is, by + pad + is);
+        }
     }
 
     // ------------------------------------------------------------ background + colours
@@ -247,21 +435,21 @@ public class FlipClockView extends View {
         int sw = src.getWidth(), sh = src.getHeight();
         Matrix m = new Matrix();
         switch (pos) {
-            case 1: m.setScale((float) w / sw, (float) h / sh); break;           // Scaled
-            case 2: {                                                              // Scaled, keep proportions
+            case 1: m.setScale((float) w / sw, (float) h / sh); break;
+            case 2: {
                 float s = Math.min((float) w / sw, (float) h / sh);
                 m.setScale(s, s); m.postTranslate((w - sw * s) / 2f, (h - sh * s) / 2f);
                 c.drawColor(0xFF000000);
                 break;
             }
-            case 3: m.setTranslate((w - sw) / 2f, (h - sh) / 2f); c.drawColor(0xFF000000); break; // Centered
-            case 4: {                                                              // Tiled
+            case 3: m.setTranslate((w - sw) / 2f, (h - sh) / 2f); c.drawColor(0xFF000000); break;
+            case 4: {
                 Paint p = new Paint();
                 p.setShader(new BitmapShader(src, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
                 c.drawRect(0, 0, w, h, p);
                 return;
             }
-            default: {                                                             // Scaled and Cropped
+            default: {
                 float s = Math.max((float) w / sw, (float) h / sh);
                 m.setScale(s, s); m.postTranslate((w - sw * s) / 2f, (h - sh * s) / 2f);
             }
@@ -291,6 +479,9 @@ public class FlipClockView extends View {
         if (ovDigit != 0) dig = ovDigit; else if (dig == 0) dig = ColorUtil.digitFor(tile, avg, tileAlpha);
         tileColor = tile; digitColor = dig;
         hudColor = ColorUtil.lum(avg) < 0.45 ? 0xFFFFFFFF : 0xFF1A1A1A;
+        float[] t = new float[3];
+        Color.colorToHSV(tile, t);
+        accent = t[1] > 0.1f ? Color.HSVToColor(new float[]{t[0], 0.45f, 1f}) : 0xFF80CBC4;
 
         blurBmp = null;
         if (tileAlpha < 0.99f && blurR > 0) {   // computed ONCE, on a ~1/6 size copy
@@ -347,12 +538,14 @@ public class FlipClockView extends View {
         String n1, n2;
         boolean live;
         overrun = false;
-        if (mode == 0) {
+        redDigits = false;
+        lineText = "";
+        if (mode == M_CLOCK) {
             n1 = hs; n2 = ms; u1 = u2 = ""; stateLabel = ""; live = showSec;
         } else {
             long v;
             boolean countdown;
-            if (mode == 1) {
+            if (mode == M_POMO) {
                 if (Timers.pAdvance(c, now)) { beep(); TimerAlerts.sync(c); }
                 int s = Timers.pState(c);
                 boolean pz = Timers.pPaused(c);
@@ -363,18 +556,43 @@ public class FlipClockView extends View {
                 if (s == 0) { stateLabel = "READY"; stateColor = hudColor; }
                 else if (s == 1) { stateLabel = pz ? "FOCUS · PAUSED" : "FOCUS"; stateColor = 0xFFFF8A65; }
                 else { String bn = Timers.pLong(c) ? "LONG BREAK" : "BREAK"; stateLabel = pz ? bn + " · PAUSED" : bn; stateColor = 0xFF69F0AE; }
-            } else {
+                long tm = Timers.todayMs(c) / 60000;
+                lineText = (rounds > 0 ? "Round " + rounds + "  ·  " : "") + "Today " + (tm >= 60 ? (tm / 60) + "h " : "") + (tm % 60) + "m";
+            } else if (mode == M_FLOW) {
                 int s = Timers.fState(c);
                 v = s == 0 ? 0 : (s == 1 ? Timers.fElapsed(c, now) : Timers.fBreakRem(c, now));
                 countdown = s == 2;
                 live = s != 0;
                 overrun = s == 2 && v < 0;
+                redDigits = overrun;
                 if (s == 0) { stateLabel = "READY"; stateColor = hudColor; }
                 else if (s == 1) { stateLabel = "FLOW"; stateColor = 0xFF4FC3F7; }
                 else if (overrun) { stateLabel = "BREAK OVERRUN"; stateColor = 0xFFFF5252; }
                 else { stateLabel = "BREAK FLOW"; stateColor = 0xFF69F0AE; }
                 if (overrun && !overrunBeeped) { overrunBeeped = true; beep(); }
                 if (!overrun) overrunBeeped = false;
+                long tm = Timers.todayMs(c) / 60000;
+                lineText = "Today " + (tm >= 60 ? (tm / 60) + "h " : "") + (tm % 60) + "m";
+            } else if (mode == M_STOP) {
+                int s = Timers.swState(c);
+                v = Timers.swElapsed(c, now);
+                countdown = false;
+                live = s == 1;
+                if (s == 0) { stateLabel = "READY"; stateColor = hudColor; }
+                else if (s == 1) { stateLabel = "RUNNING"; stateColor = 0xFF4FC3F7; }
+                else { stateLabel = "PAUSED"; stateColor = 0xFFFFD54F; }
+                lineText = Timers.lapLine(c);
+            } else {
+                if (Timers.tmAdvance(c, now)) { if (Prefs.b(c, "tm_tbeep", true)) beep(); TimerAlerts.sync(c); }
+                int s = Timers.tmState(c);
+                v = Timers.tmRemaining(c, now);
+                countdown = true;
+                live = s == 1;
+                redDigits = s == 3;
+                if (s == 0) { stateLabel = "SET TIME"; stateColor = hudColor; lineText = "Slide up or down on a tile"; }
+                else if (s == 1) { stateLabel = "TIMER"; stateColor = 0xFFFF8A65; }
+                else if (s == 2) { stateLabel = "PAUSED"; stateColor = 0xFFFFD54F; }
+                else { stateLabel = "TIME'S UP"; stateColor = 0xFFFF5252; }
             }
             long secs = countdown ? (v < 0 ? (-v) / 1000 : (v + 999) / 1000) : v / 1000;
             if (secs >= 6000) { n1 = two(secs / 3600); n2 = two(secs % 3600 / 60); u1 = "HR"; u2 = "MIN"; }
@@ -439,8 +657,7 @@ public class FlipClockView extends View {
             drawText(c, old, r, 2);
             if (p < 0.5f) flap(c, r, old, true, 1 - 2 * p); else flap(c, r, nw, false, 2 * (p - 0.5f));
         }
-        // real split between top and bottom half: copy the background back over a thin strip
-        if (bg != null) {
+        if (bg != null) {   // real split between the halves: copy the background back over a thin strip
             float cy = r.centerY(), g = splitGap / 2f;
             srcR.set((int) (r.left + shiftDx), (int) (cy - g + shiftDy), (int) (r.right + shiftDx), (int) (cy + g + shiftDy));
             dstR.set(r.left, cy - g, r.right, cy + g);
@@ -449,6 +666,7 @@ public class FlipClockView extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
         if (bg != null) c.drawBitmap(bg, 0, 0, null); else c.drawColor(0xFF000000);
         float p = 1f;
         if (flipStart > 0) {
@@ -456,20 +674,31 @@ public class FlipClockView extends View {
             if (p >= 1f) { p = 1f; f1 = f2 = false; flipStart = 0; }
             else postInvalidateOnAnimation();
         }
-        drawDigit = overrun ? 0xFFFF6B6B : digitColor;
+        // page transition: old content slides out and fades, new content slides in (the picture stays put)
+        float tdx = 0, tal = 1f;
+        if (transStart > 0) {
+            float t = (SystemClock.uptimeMillis() - transStart) / (float) TRANS_MS;
+            if (t >= 1f) transStart = 0;
+            else {
+                if (t < 0.4f) { float q = t / 0.4f; tdx = -transDir * 0.2f * w * q * q; tal = 1f - q; }
+                else { float q = 1f - (t - 0.4f) / 0.6f; tdx = transDir * 0.2f * w * q * q; tal = 1f - q; }
+                postInvalidateOnAnimation();
+            }
+        }
+        drawDigit = redDigits ? 0xFFFF6B6B : digitColor;
+        int layer = tal < 0.99f ? c.saveLayerAlpha(0, 0, w, h, (int) (tal * 255)) : c.save();
+        c.translate(tdx, 0);
+
         c.save();
         c.translate(shiftDx, shiftDy);
         drawTile(c, hr, t1Now, t1Old, f1 ? p : 1f);
         drawTile(c, mr, t2Now, t2Old, f2 ? p : 1f);
-
         small.setColor((drawDigit & 0x00FFFFFF) | 0xCC000000);
         float pad = hr.height() * 0.06f, ty = hr.height() * 0.115f;
-        if (mode == 0) {
-            if (showDate) {
-                small.setTextAlign(Paint.Align.CENTER);
-                c.drawText(dateS, hr.centerX(), hr.top + ty, small);
-                c.drawText(dayS, mr.centerX(), mr.top + ty, small);
-            }
+        if (mode == M_CLOCK) {
+            small.setTextAlign(Paint.Align.CENTER);
+            if (showDate) c.drawText(dateS, hr.centerX(), hr.top + ty, small);
+            if (showDay) c.drawText(dayS, mr.centerX(), mr.top + ty, small);
             small.setTextAlign(Paint.Align.LEFT);
             if (!ampm.isEmpty()) c.drawText(ampm, hr.left + pad, hr.bottom - pad, small);
             small.setTextAlign(Paint.Align.RIGHT);
@@ -490,16 +719,222 @@ public class FlipClockView extends View {
             }
         }
         c.restore();
+        if (mode != M_CLOCK) drawHud(c);
+        c.restoreToCount(layer);
 
         if (showBat && batPct >= 0) drawBattery(c);
-        if (mode == 0 && !bellText.isEmpty()) drawBell(c);
-        if (mode != 0) drawHud(c);
-        if (menuVisible || (mode != 0 && !dream)) drawMenu(c);
+        if (mode == M_CLOCK && !bellText.isEmpty()) drawBell(c);
+        drawDots(c);
+        drawBar(c);
+        drawBrightness(c);
         drawCorners(c);
     }
 
+    private void drawHud(Canvas c) {
+        float inset = cornerR * 0.29f, w = getWidth();
+        boolean land = w > getHeight();
+        hudP.setColor(hudColor);
+        hudP.setTextSize(22 * dp);
+        hudP.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(smallTime, w - 14 * dp - inset, (showBat ? 58 : 40) * dp + inset * 0.3f, hudP);
+        hudP.setColor(stateColor);
+        hudP.setTextSize(16 * dp);
+        hudP.setLetterSpacing(0.12f);
+        hudP.setTextAlign(Paint.Align.CENTER);
+        float cx = land ? (hr.left + mr.right) / 2f : w / 2f;
+        c.drawText(stateLabel, cx, (land ? 34 : 76) * dp + inset * 0.3f, hudP);
+        hudP.setLetterSpacing(0f);
+        hudP.setColor((hudColor & 0x00FFFFFF) | 0xAA000000);
+        hudP.setTextSize(12 * dp);
+        c.drawText(lineText, cx, (land ? 52 : 92) * dp + inset * 0.3f, hudP);
+        for (int i = 0; i < nBtn; i++) drawButton(c, btn[i], labelFor(btnId[i]), btnId[i] == B_START || btnId[i] == B_FLOW || btnId[i] == B_SWGO || btnId[i] == B_TGO, btnId[i] == pressedId);
+        if (hasTgl) {
+            int sel = (mode == M_POMO || mode == M_STOP) ? 0 : 1;
+            int[] ic = mode <= M_FLOW ? new int[]{IC_TOMATO, IC_WAVE} : new int[]{IC_WATCH, IC_GLASS};
+            for (int i = 0; i < 2; i++) {
+                float r = tgl[i].width() / 2f;
+                btnP.setStyle(Paint.Style.FILL);
+                btnP.setColor(i == sel ? digitColor : tileColor);
+                c.drawCircle(tgl[i].centerX(), tgl[i].centerY(), r, btnP);
+                drawIcon(c, ic[i], tgl[i].centerX(), tgl[i].centerY(), r * 0.5f, i == sel ? tileColor : digitColor);
+            }
+        }
+    }
+
+    private String labelFor(int id) {
+        Context c = getContext();
+        switch (id) {
+            case B_PRESET: return Timers.focusMin(c) + " / " + Timers.breakMin(c) + " min ▲";
+            case B_START: return Timers.pState(c) == 0 ? "Start" : (Timers.pPaused(c) ? "Resume" : "Pause");
+            case B_SKIP: return "Skip";
+            case B_STOP: return "Stop";
+            case B_FLOW: return Timers.fState(c) == 1 ? "Break" : "Start";
+            case B_SWGO: return Timers.swState(c) == 1 ? "Pause" : (Timers.swState(c) == 2 ? "Resume" : "Start");
+            case B_LAP: return "Lap";
+            case B_SWRST: return "Reset";
+            case B_TGO: { int s = Timers.tmState(c); return s == 1 ? "Pause" : s == 2 ? "Resume" : s == 3 ? "Restart" : "Start"; }
+            case B_TRST: return "Reset";
+            default: return "End Session";
+        }
+    }
+
+    private void drawButton(Canvas c, RectF r, String label, boolean primary, boolean pressed) {
+        c.save();
+        if (pressed) c.scale(0.94f, 0.94f, r.centerX(), r.centerY());   // springy press feedback
+        btnP.setStyle(Paint.Style.FILL);
+        btnP.setColor(primary ? digitColor : tileColor);
+        c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, btnP);
+        btnP.setColor(primary ? tileColor : digitColor);
+        btnP.setTextSize(15 * dp);
+        btnP.setTextAlign(Paint.Align.CENTER);
+        c.drawText(label, r.centerX(), r.centerY() - (btnP.ascent() + btnP.descent()) / 2f, btnP);
+        c.restore();
+    }
+
+    private void drawIcon(Canvas c, int id, float cx, float cy, float r, int col) {
+        iconP.setColor(col);
+        iconP.setStyle(Paint.Style.STROKE);
+        iconP.setStrokeWidth(Math.max(1.6f * dp, r * 0.15f));
+        iconP.setStrokeCap(Paint.Cap.ROUND);
+        iconP.setStrokeJoin(Paint.Join.ROUND);
+        switch (id) {
+            case IC_GEAR: {
+                c.drawCircle(cx, cy, r * 0.42f, iconP);
+                for (int i = 0; i < 8; i++) {
+                    double a = i * Math.PI / 4;
+                    c.drawLine(cx + (float) Math.cos(a) * r * 0.64f, cy + (float) Math.sin(a) * r * 0.64f,
+                            cx + (float) Math.cos(a) * r * 0.9f, cy + (float) Math.sin(a) * r * 0.9f, iconP);
+                }
+                break;
+            }
+            case IC_BELL: {
+                Path p = new Path();
+                p.moveTo(cx - 0.75f * r, cy + 0.5f * r);
+                p.lineTo(cx - 0.55f * r, cy + 0.35f * r);
+                p.quadTo(cx - 0.55f * r, cy - 0.75f * r, cx, cy - 0.75f * r);
+                p.quadTo(cx + 0.55f * r, cy - 0.75f * r, cx + 0.55f * r, cy + 0.35f * r);
+                p.lineTo(cx + 0.75f * r, cy + 0.5f * r);
+                p.close();
+                c.drawPath(p, iconP);
+                iconP.setStyle(Paint.Style.FILL);
+                c.drawCircle(cx, cy + 0.82f * r, 0.15f * r, iconP);
+                break;
+            }
+            case IC_IMAGE: {
+                c.drawRoundRect(new RectF(cx - 0.85f * r, cy - 0.65f * r, cx + 0.85f * r, cy + 0.65f * r), 0.2f * r, 0.2f * r, iconP);
+                Path p = new Path();
+                p.moveTo(cx - 0.85f * r, cy + 0.4f * r);
+                p.lineTo(cx - 0.3f * r, cy - 0.1f * r);
+                p.lineTo(cx + 0.05f * r, cy + 0.25f * r);
+                p.lineTo(cx + 0.35f * r, cy - 0.02f * r);
+                p.lineTo(cx + 0.85f * r, cy + 0.45f * r);
+                c.drawPath(p, iconP);
+                iconP.setStyle(Paint.Style.FILL);
+                c.drawCircle(cx + 0.4f * r, cy - 0.32f * r, 0.13f * r, iconP);
+                break;
+            }
+            case IC_SLIDERS: {
+                float[] ys = {-0.55f, 0f, 0.55f}, xs = {-0.3f, 0.4f, -0.1f};
+                for (int i = 0; i < 3; i++) {
+                    iconP.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx - 0.85f * r, cy + ys[i] * r, cx + 0.85f * r, cy + ys[i] * r, iconP);
+                    iconP.setStyle(Paint.Style.FILL);
+                    c.drawCircle(cx + xs[i] * r, cy + ys[i] * r, 0.2f * r, iconP);
+                }
+                break;
+            }
+            case IC_TOMATO: {
+                c.drawCircle(cx, cy + 0.15f * r, 0.7f * r, iconP);
+                Path p = new Path();
+                p.moveTo(cx - 0.35f * r, cy - 0.75f * r);
+                p.lineTo(cx, cy - 0.5f * r);
+                p.lineTo(cx + 0.35f * r, cy - 0.75f * r);
+                c.drawPath(p, iconP);
+                break;
+            }
+            case IC_WAVE: {
+                Path p = new Path();
+                p.moveTo(cx - 0.9f * r, cy);
+                p.cubicTo(cx - 0.5f * r, cy - 0.9f * r, cx - 0.1f * r, cy - 0.9f * r, cx, cy);
+                p.cubicTo(cx + 0.1f * r, cy + 0.9f * r, cx + 0.5f * r, cy + 0.9f * r, cx + 0.9f * r, cy);
+                c.drawPath(p, iconP);
+                break;
+            }
+            case IC_WATCH: {
+                c.drawCircle(cx, cy + 0.12f * r, 0.7f * r, iconP);
+                c.drawLine(cx, cy - 0.7f * r, cx, cy - 0.55f * r, iconP);
+                c.drawLine(cx - 0.2f * r, cy - 0.78f * r, cx + 0.2f * r, cy - 0.78f * r, iconP);
+                c.drawLine(cx, cy + 0.12f * r, cx + 0.3f * r, cy - 0.15f * r, iconP);
+                break;
+            }
+            case IC_GLASS: {
+                Path p = new Path();
+                p.moveTo(cx - 0.5f * r, cy - 0.85f * r);
+                p.lineTo(cx + 0.5f * r, cy - 0.85f * r);
+                p.lineTo(cx, cy);
+                p.lineTo(cx + 0.5f * r, cy + 0.85f * r);
+                p.lineTo(cx - 0.5f * r, cy + 0.85f * r);
+                p.lineTo(cx, cy);
+                p.close();
+                c.drawPath(p, iconP);
+                break;
+            }
+            default: {   // sun
+                c.drawCircle(cx, cy, r * 0.38f, iconP);
+                for (int i = 0; i < 8; i++) {
+                    double a = i * Math.PI / 4;
+                    c.drawLine(cx + (float) Math.cos(a) * r * 0.6f, cy + (float) Math.sin(a) * r * 0.6f,
+                            cx + (float) Math.cos(a) * r * 0.9f, cy + (float) Math.sin(a) * r * 0.9f, iconP);
+                }
+            }
+        }
+    }
+
+    private void drawBar(Canvas c) {
+        float p = barProgress();
+        if (p <= 0.01f) return;
+        float alpha = Math.min(1f, p * 1.3f), s = 0.86f + 0.14f * p, ty = (1f - Math.min(p, 1f)) * 26 * dp;
+        int layer = c.saveLayerAlpha(barBg.left - 24 * dp, barBg.top - 48 * dp, barBg.right + 24 * dp, barBg.bottom + 48 * dp, (int) (alpha * 255));
+        c.translate(0, ty);
+        c.scale(s, s, barBg.centerX(), barBg.centerY());
+        btnP.setStyle(Paint.Style.FILL);
+        btnP.setColor((tileColor & 0x00FFFFFF) | 0xF2000000);
+        c.drawRoundRect(barBg, barBg.height() / 2f, barBg.height() / 2f, btnP);
+        int[] ic = {IC_GEAR, IC_BELL, IC_IMAGE, IC_SLIDERS};
+        for (int i = 0; i < nBar; i++) {
+            int icon = barAct[i] == A_SET_CLOCK || barAct[i] == A_SET_PF || barAct[i] == A_SET_SW ? IC_GEAR
+                    : barAct[i] == A_ALARM ? IC_BELL : barAct[i] == A_APPEAR ? IC_IMAGE : IC_SLIDERS;
+            drawIcon(c, icon, barR[i].centerX(), barR[i].centerY(), barR[i].width() * 0.36f, digitColor);
+        }
+        c.restoreToCount(layer);
+    }
+
+    private void drawDots(Canvas c) {
+        int cur = curPage();
+        boolean bar = barVisible || barAnimStart != 0;
+        btnP.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < 3; i++) {
+            btnP.setColor((hudColor & 0x00FFFFFF) | ((i == cur ? (bar ? 0xFF : 0xAA) : (bar ? 0x99 : 0x55)) << 24));
+            c.drawCircle(dot[i].centerX(), dot[i].centerY(), (i == cur ? 4f : 3f) * dp, btnP);
+        }
+    }
+
+    private void drawBrightness(Canvas c) {
+        if (SystemClock.uptimeMillis() > brightUntil) return;
+        float w = 132 * dp, h = 48 * dp, cx = getWidth() / 2f, cy = getHeight() * 0.16f;
+        RectF r = new RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+        btnP.setStyle(Paint.Style.FILL);
+        btnP.setColor((tileColor & 0x00FFFFFF) | 0xEE000000);
+        c.drawRoundRect(r, h / 2, h / 2, btnP);
+        drawIcon(c, IC_SUN, r.left + 28 * dp, cy, 11 * dp, digitColor);
+        btnP.setColor(digitColor);
+        btnP.setTextSize(18 * dp);
+        btnP.setTextAlign(Paint.Align.LEFT);
+        c.drawText(brightPct + "%", r.left + 50 * dp, cy - (btnP.ascent() + btnP.descent()) / 2f, btnP);
+    }
+
     private void drawBell(Canvas c) {
-        float y = 10 * dp + cornerR * 0.2f;
+        float y = 22 * dp + cornerR * 0.2f;
         hudP.setColor((hudColor & 0x00FFFFFF) | 0xCC000000);
         hudP.setTextSize(14 * dp);
         hudP.setTextAlign(Paint.Align.LEFT);
@@ -511,61 +946,10 @@ public class FlipClockView extends View {
         b.quadTo(x + 6 * dp, y, x + 6 * dp, y + 11 * dp);
         b.lineTo(x + 8 * dp, y + 13 * dp);
         b.close();
+        hudP.setStyle(Paint.Style.FILL);
         c.drawPath(b, hudP);
         c.drawCircle(x, y + 16 * dp, 2 * dp, hudP);
         c.drawText(bellText, x + 14 * dp, y + 13 * dp, hudP);
-    }
-
-    private void drawCorners(Canvas c) {
-        if (cornerR <= 0) return;
-        float w = getWidth(), h = getHeight();
-        c.drawPath(cornerPath, blackP);
-        c.save(); c.scale(-1, 1, w / 2f, 0); c.drawPath(cornerPath, blackP); c.restore();
-        c.save(); c.scale(1, -1, 0, h / 2f); c.drawPath(cornerPath, blackP); c.restore();
-        c.save(); c.scale(-1, -1, w / 2f, h / 2f); c.drawPath(cornerPath, blackP); c.restore();
-    }
-
-    private void drawHud(Canvas c) {
-        float inset = cornerR * 0.29f;
-        hudP.setColor(hudColor);
-        hudP.setTextSize(22 * dp);
-        hudP.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(smallTime, getWidth() - 14 * dp - inset, (showBat ? 58 : 40) * dp + inset * 0.3f, hudP);
-        hudP.setColor(stateColor);
-        hudP.setTextSize(16 * dp);
-        hudP.setLetterSpacing(0.12f);
-        hudP.setTextAlign(Paint.Align.CENTER);
-        c.drawText(stateLabel, getWidth() / 2f, 34 * dp + inset * 0.3f, hudP);
-        hudP.setLetterSpacing(0f);
-        long t = Timers.todayMs(getContext()) / 60000;
-        String today = "Today " + (t >= 60 ? (t / 60) + "h " : "") + (t % 60) + "m";
-        if (mode == 1 && rounds > 0) today = "Round " + rounds + "  ·  " + today;
-        hudP.setColor((hudColor & 0x00FFFFFF) | 0xAA000000);
-        hudP.setTextSize(12 * dp);
-        c.drawText(today, getWidth() / 2f, 52 * dp + inset * 0.3f, hudP);
-        for (int i = 0; i < nBtn; i++) drawButton(c, btn[i], labelFor(btnId[i]), btnId[i] == B_START || btnId[i] == B_FLOW);
-    }
-
-    private String labelFor(int id) {
-        Context c = getContext();
-        switch (id) {
-            case B_PRESET: return Timers.focusMin(c) + " / " + Timers.breakMin(c) + " min ▲";
-            case B_START: return Timers.pState(c) == 0 ? "Start" : (Timers.pPaused(c) ? "Resume" : "Pause");
-            case B_SKIP: return "Skip";
-            case B_STOP: return "Stop";
-            case B_FLOW: return Timers.fState(c) == 1 ? "Break" : "Start";
-            default: return "End Session";
-        }
-    }
-
-    private void drawButton(Canvas c, RectF r, String label, boolean primary) {
-        btnP.setStyle(Paint.Style.FILL);
-        btnP.setColor(primary ? digitColor : tileColor);
-        c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, btnP);
-        btnP.setColor(primary ? tileColor : digitColor);
-        btnP.setTextSize(15 * dp);
-        btnP.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label, r.centerX(), r.centerY() - (btnP.ascent() + btnP.descent()) / 2f, btnP);
     }
 
     private void drawBattery(Canvas c) {
@@ -583,40 +967,97 @@ public class FlipClockView extends View {
         c.drawText((charging ? "+" : "") + batPct + "%", x - 6 * dp, y + bh - 0.5f * dp, p);
     }
 
-    private void drawMenu(Canvas c) {
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0x99000000);
-        c.drawCircle(menuRect.centerX(), menuRect.centerY(), 24 * dp, p);
-        p.setColor(0xFFFFFFFF);
-        for (int i = -1; i <= 1; i++)
-            c.drawRect(menuRect.centerX() - 9 * dp, menuRect.centerY() + i * 6 * dp - dp,
-                    menuRect.centerX() + 9 * dp, menuRect.centerY() + i * 6 * dp + dp, p);
+    private void drawCorners(Canvas c) {
+        if (cornerR <= 0) return;
+        float w = getWidth(), h = getHeight();
+        c.drawPath(cornerPath, blackP);
+        c.save(); c.scale(-1, 1, w / 2f, 0); c.drawPath(cornerPath, blackP); c.restore();
+        c.save(); c.scale(1, -1, 0, h / 2f); c.drawPath(cornerPath, blackP); c.restore();
+        c.save(); c.scale(-1, -1, w / 2f, h / 2f); c.drawPath(cornerPath, blackP); c.restore();
     }
 
     // ------------------------------------------------------------ touch
+    private int hitButton(float x, float y) {
+        for (int i = 0; i < nBtn; i++) if (btn[i].contains(x, y)) return btnId[i];
+        return 0;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
-        switch (e.getAction()) {
-            case MotionEvent.ACTION_DOWN:
-                downX = e.getX(); downY = e.getY();
-                edge = downX < 64 * dp; swiped = false;
+        if (dream) return false;
+        sgd.onTouchEvent(e);
+        int a = e.getActionMasked();
+        Context c = getContext();
+        if (a == MotionEvent.ACTION_DOWN) {
+            downX = e.getX(); downY = e.getY(); lastY = downY;
+            downT = SystemClock.uptimeMillis();
+            moved = false; holdMode = false; gestureDead = false; slideActive = false; slideTile = 0; slideAcc = 0;
+            pressedId = barVisible ? 0 : hitButton(downX, downY);
+            touchBar();
+            if (mode == M_TIMER && Timers.tmState(c) == 0) {
+                if (hr.contains(downX, downY)) slideTile = 1; else if (mr.contains(downX, downY)) slideTile = 2;
+            }
+            handler.removeCallbacks(holdR);
+            handler.postDelayed(holdR, HOLD_MS);
+            invalidate();
+            return true;
+        }
+        if (gestureDead || sgd.isInProgress()) {
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { gestureDead = false; pressedId = 0; invalidate(); }
+            return true;
+        }
+        switch (a) {
+            case MotionEvent.ACTION_POINTER_DOWN:
+                gestureDead = true;
+                handler.removeCallbacks(holdR);
                 return true;
-            case MotionEvent.ACTION_MOVE:
-                if (edge && !swiped) {
-                    float dx = e.getX() - downX, dy = e.getY() - downY;
-                    if (dx > 48 * dp && Math.abs(dx) > Math.abs(dy) * 1.5f) { swiped = true; if (host != null) host.openDrawer(); }
+            case MotionEvent.ACTION_MOVE: {
+                float x = e.getX(), y = e.getY(), dx = x - downX, dy = y - downY;
+                if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                    moved = true;
+                    pressedId = 0;
+                    if (!holdMode) handler.removeCallbacks(holdR);
+                    invalidate();
                 }
+                if (holdMode) {   // hold, then drag up/down = brightness
+                    brightF = Math.max(5f, Math.min(100f, brightF + (lastY - y) / (getHeight() * 0.6f) * 100f));
+                    int pc = Math.round(brightF);
+                    if (pc != brightPct) {
+                        brightPct = pc;
+                        brightUntil = SystemClock.uptimeMillis() + 1300;
+                        if (host != null) host.brightness(pc, false);
+                        handler.removeCallbacks(invalR);
+                        handler.postDelayed(invalR, 1400);
+                        invalidate();
+                    }
+                } else if (slideTile != 0 && moved && Math.abs(dy) > Math.abs(dx)) {   // Timer: slide on a tile to set it
+                    slideAcc += lastY - y;
+                    float step = 22 * dp;
+                    boolean changed = false;
+                    while (slideAcc >= step) { Timers.tmAdjust(c, slideTile == 1, 1); slideAcc -= step; changed = true; }
+                    while (slideAcc <= -step) { Timers.tmAdjust(c, slideTile == 1, -1); slideAcc += step; changed = true; }
+                    if (changed) { slideActive = true; performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); t1Now = ""; tick(); }
+                }
+                lastY = y;
                 return true;
-            case MotionEvent.ACTION_UP:
-                if (swiped) return true;
-                float x = e.getX(), y = e.getY();
-                if ((menuVisible || mode != 0) && menuRect.contains(x, y)) { if (host != null) host.openDrawer(); return true; }
-                if (mode != 0) {
-                    for (int i = 0; i < nBtn; i++) if (btn[i].contains(x, y)) { onButton(btnId[i]); return true; }
-                    return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                handler.removeCallbacks(holdR);
+                pressedId = 0;
+                if (holdMode) { holdMode = false; if (host != null) host.brightness(brightPct, true); invalidate(); return true; }
+                float dx = e.getX() - downX, dy = e.getY() - downY, adx = Math.abs(dx), ady = Math.abs(dy);
+                if (slideActive || (slideTile != 0 && moved)) { slideActive = false; invalidate(); return true; }
+                if (!moved) { handleTap(e.getX(), e.getY()); invalidate(); return true; }
+                if (adx > 64 * dp && adx > ady * 1.4f && downX > 12 * dp && downX < getWidth() - 12 * dp) {
+                    goPage(dx > 0 ? curPage() - 1 : curPage() + 1);        // swipe right -> Stopwatch side, left -> Pomodoro side
+                } else if (-dy > 72 * dp && ady > adx * 1.4f && host != null) {
+                    host.openSheet(Panels.K_GLOBAL);                         // swipe up -> settings sheet
                 }
-                menuVisible = !menuVisible;
-                handler.removeCallbacks(hideMenu);
-                if (menuVisible) handler.postDelayed(hideMenu, 4000);
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                handler.removeCallbacks(holdR);
+                pressedId = 0; holdMode = false; slideActive = false;
                 invalidate();
                 return true;
             default:
@@ -624,10 +1065,23 @@ public class FlipClockView extends View {
         }
     }
 
+    private void handleTap(float x, float y) {
+        if (barVisible && barProgress() > 0.4f) {
+            for (int i = 0; i < nBar; i++) if (barR[i].contains(x, y)) { barAction(barAct[i]); return; }
+            showBar(false);
+            return;
+        }
+        if (hasTgl) for (int i = 0; i < 2; i++) if (tgl[i].contains(x, y)) { setSub(i); return; }
+        int b = hitButton(x, y);
+        if (b != 0) { onButton(b); return; }
+        for (int i = 0; i < 3; i++) if (dot[i].contains(x, y)) { goPage(i); return; }
+        showBar(true);
+    }
+
     private void onButton(int id) {
         Context c = getContext();
         long now = System.currentTimeMillis();
-        if ((id == B_START || id == B_FLOW) && Build.VERSION.SDK_INT >= 33 && c instanceof Activity
+        if ((id == B_START || id == B_FLOW || id == B_TGO) && Build.VERSION.SDK_INT >= 33 && c instanceof Activity
                 && c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
                 && !Prefs.b(c, "tm_asked", false)) {
             Prefs.put(c, "tm_asked", true);
@@ -642,43 +1096,51 @@ public class FlipClockView extends View {
                 else showPresetMenu(btn[0]);
                 return;
             case B_FLOW: Timers.fStartBreak(c, now); break;
-            default: {
+            case B_FEND: {
                 long tot = Timers.fEnd(c, now);
                 Toast.makeText(c, "Session total: " + (tot / 60000) + " min of flow", Toast.LENGTH_LONG).show();
+                break;
             }
+            case B_SWGO: Timers.swStartPause(c, now); break;
+            case B_LAP: Timers.swLap(c, now); break;
+            case B_SWRST: Timers.swReset(c); break;
+            case B_TGO: Timers.tmStartPause(c, now); break;
+            case B_TRST: Timers.tmReset(c); break;
+            default: break;
         }
         overrunBeeped = false;
+        t1Now = "";
         TimerAlerts.sync(c);
         tick();
     }
 
-    /** Drop-up menu: opens above the button because the buttons sit at the bottom of the screen. */
+    /** Drop-up menu: opens above the button (or below if there is no room) and scrolls on short screens. */
     private void showPresetMenu(RectF anchor) {
         final Context c = getContext();
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bgd = new GradientDrawable();
         bgd.setColor(0xF2202020);
-        bgd.setCornerRadius(12 * dp);
+        bgd.setCornerRadius(20 * dp);
         l.setBackground(bgd);
         int sel = Prefs.i(c, "tm_preset", 0);
         String[] items = {"25 / 5 minutes", "50 / 10 minutes", "90 / 20 minutes",
                 "Custom (" + Prefs.i(c, "tm_focus", 25) + " / " + Prefs.i(c, "tm_break", 5) + ")…"};
-        ScrollView sv = new ScrollView(c);   // scrolls if the screen is too short (landscape)
+        ScrollView sv = new ScrollView(c);
         sv.addView(l);
         final PopupWindow pw = new PopupWindow(sv, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         for (int i = 0; i < items.length; i++) {
             TextView t = new TextView(c);
             t.setText(items[i]);
             t.setTextSize(16);
-            t.setTextColor(i == sel ? 0xFFFFD54F : 0xFFFFFFFF);
-            t.setPadding((int) (20 * dp), (int) (14 * dp), (int) (28 * dp), (int) (14 * dp));
+            t.setTextColor(i == sel ? accent : 0xFFFFFFFF);
+            t.setPadding((int) (22 * dp), (int) (14 * dp), (int) (30 * dp), (int) (14 * dp));
             final int idx = i;
             t.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) {
                     pw.dismiss();
                     if (idx == 3) customDialog();
-                    else { Prefs.put(c, "tm_preset", idx); tick(); }
+                    else { Prefs.put(c, "tm_preset", idx); t1Now = ""; tick(); }
                 }
             });
             l.addView(t);
@@ -690,8 +1152,8 @@ public class FlipClockView extends View {
         getLocationOnScreen(loc);
         int mh = l.getMeasuredHeight(), gp = (int) (8 * dp);
         int above = loc[1] + (int) anchor.top - 2 * gp;
-        int below = loc[1] + getHeight() - (loc[1] + (int) anchor.bottom) - 2 * gp;
-        boolean up = above >= mh || above >= below;   // opens upward when there is room, otherwise downward
+        int below = getHeight() - (int) anchor.bottom - 2 * gp;
+        boolean up = above >= mh || above >= below;
         int ph = Math.max((int) (80 * dp), Math.min(mh, up ? above : below));
         pw.setHeight(ph);
         int y = up ? loc[1] + (int) anchor.top - ph - gp : loc[1] + (int) anchor.bottom + gp;
@@ -720,12 +1182,13 @@ public class FlipClockView extends View {
         final EditText b = num(c, "Rest (minutes)", Prefs.i(c, "tm_break", 5));
         l.addView(f);
         l.addView(b);
-        new AlertDialog.Builder(c).setTitle("Custom focus / rest").setView(UI.scroll(c, l))
+        UI.dlg(c, true).setTitle("Custom focus / rest").setView(UI.scroll(c, l))
                 .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         Prefs.put(c, "tm_focus", Math.max(1, Math.min(240, parse(f, 25))));
                         Prefs.put(c, "tm_break", Math.max(1, Math.min(60, parse(b, 5))));
                         Prefs.put(c, "tm_preset", 3);
+                        t1Now = "";
                         tick();
                     }
                 })

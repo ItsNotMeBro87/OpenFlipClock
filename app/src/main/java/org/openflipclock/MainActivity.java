@@ -3,125 +3,204 @@ package org.openflipclock;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import java.util.Calendar;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.List;
 
-public class MainActivity extends Activity implements FlipClockView.Host {
-    private FlipClockView v;
-    private ScrollView drawer;
-    private View scrim;
-    private boolean open;
-    private int dw;
+/**
+ * One screen: the clock pages plus in-app sheets (settings, appearance...) that slide over it.
+ * Swipe up (or tap, then the icons) opens a sheet; its own back button returns to the clock.
+ */
+public class MainActivity extends Activity implements FlipClockView.Host, Panels.Actions {
     static boolean visible;
-    private final TextView[] items = new TextView[6];
-    private final Handler h = new Handler(Looper.getMainLooper());
+    private static final List<String> KEEP = Arrays.asList("wh_key", "px_key", "bing_day", "alarms", "lib", "mode", "pf_sub", "st_sub",
+            "tm_pstate", "tm_pend", "tm_ppaused", "tm_prem", "tm_round", "tm_plong", "tm_fstate", "tm_fstart", "tm_fend", "tm_ftotal",
+            "tm_today", "tm_day", "tm_tstate", "tm_tend", "tm_trem", "tm_asked");
 
+    private FrameLayout root;
+    private FlipClockView v;
+    private View scrim;
+    private LinearLayout panel, col;
+    private ScrollView scroll;
+    private TextView title;
+    private boolean sheetOpen;
+    private int sheetKind;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Runnable refreshR = new Runnable() { public void run() { refreshAll(); } };
+
+    // ------------------------------------------------------------------ setup
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        dw = Math.min(UI.dp(this, 260), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         v = new FlipClockView(this);
         v.host = this;
         root.addView(v);
         scrim = new View(this);
-        scrim.setBackgroundColor(0x99000000);
+        scrim.setBackgroundColor(0x66000000);
         scrim.setVisibility(View.GONE);
-        scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { closeDrawer(); } });
+        scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { closeSheet(); } });
         root.addView(scrim);
-        buildDrawer(root);
+        buildPanel();
         setContentView(root);
     }
 
-    private void buildDrawer(FrameLayout root) {
-        LinearLayout col = new LinearLayout(this);   // the drawer scrolls, so every item is reachable in landscape
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(0, UI.dp(this, 40), 0, UI.dp(this, 16));
-        drawer = new ScrollView(this);
-        drawer.setBackgroundColor(0xFA1A1A1A);
-        drawer.addView(col);
-        TextView t = new TextView(this);
-        t.setText("OpenFlipClock");
-        t.setTextSize(20);
-        t.setTextColor(0xFFFFFFFF);
-        t.setPadding(UI.dp(this, 24), 0, 0, 0);
-        col.addView(t);
-        TextView ver = new TextView(this);
-        ver.setText(UI.VERSION);
-        ver.setTextSize(13);
-        ver.setTextColor(0xFF9E9E9E);
-        ver.setPadding(UI.dp(this, 24), UI.dp(this, 2), 0, UI.dp(this, 16));
-        col.addView(ver);
-        String[] names = {"FlipClock", "Pomodoro", "Flowmodoro", "Alarm", "Settings", "Credit"};
-        for (int i = 0; i < 6; i++) {
-            TextView it = new TextView(this);
-            it.setText(names[i]);
-            it.setTextSize(17);
-            it.setTextColor(0xFFFFFFFF);
-            it.setPadding(UI.dp(this, 24), UI.dp(this, 16), UI.dp(this, 24), UI.dp(this, 16));
-            final int idx = i;
-            it.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { select(idx); } });
-            items[i] = it;
-            col.addView(it);
+    private static final class BackButton extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        BackButton(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x26FFFFFF);
+            c.drawCircle(w / 2f, h / 2f, Math.min(w, h) / 2f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(w * 0.07f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(0xFFFFFFFF);
+            Path a = new Path();
+            a.moveTo(w * 0.58f, h * 0.3f);
+            a.lineTo(w * 0.4f, h * 0.5f);
+            a.lineTo(w * 0.58f, h * 0.7f);
+            c.drawPath(a, p);
         }
-        root.addView(drawer, new FrameLayout.LayoutParams(dw, ViewGroup.LayoutParams.MATCH_PARENT));
-        drawer.setTranslationX(-dw);
     }
 
-    private void select(int i) {
-        closeDrawer();
-        if (i <= 2) v.setMode(i);
-        else if (i == 3) startActivity(new Intent(this, AlarmActivity.class));
-        else if (i == 4) startActivity(new Intent(this, SettingsActivity.class));
-        else startActivity(new Intent(this, CreditActivity.class));
+    private void buildPanel() {
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setVisibility(View.GONE);
+        panel.setClickable(true);   // taps on the sheet must not reach the clock behind it
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 6));
+        BackButton back = new BackButton(this);
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { closeSheet(); } });
+        header.addView(back, new LinearLayout.LayoutParams(UI.dp(this, 40), UI.dp(this, 40)));
+        title = new TextView(this);
+        title.setTextSize(20);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(UI.dp(this, 14), 0, 0, 0);
+        header.addView(title);
+        panel.addView(header);
+
+        scroll = new ScrollView(this);
+        col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(UI.dp(this, 16), UI.dp(this, 4), UI.dp(this, 16), UI.dp(this, 28));
+        scroll.addView(col);
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(panel);
     }
 
-    @Override public void openDrawer() {
-        if (open) return;
-        open = true;
-        int mode = Prefs.i(this, "mode", 0);
-        for (int k = 0; k < 6; k++) items[k].setBackgroundColor(k == mode ? 0x33FFFFFF : 0);
-        scrim.setAlpha(0f);
-        scrim.setVisibility(View.VISIBLE);
-        scrim.animate().alpha(1f).setDuration(160);
-        drawer.animate().translationX(0).setDuration(180);
+    private int dur(int ms) { return Prefs.b(this, "reduce_anim", false) ? 0 : ms; }
+
+    // ------------------------------------------------------------------ sheets
+    @Override public void openSheet(int kind) {
+        sheetKind = kind;
+        UI.theme(true, v.accent());
+        UI.onChange = refreshR;
+        boolean land = root.getWidth() > root.getHeight();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.min(UI.dp(this, 560), root.getWidth()),
+                (int) (root.getHeight() * (land ? 0.92f : 0.78f)), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        panel.setLayoutParams(lp);
+        GradientDrawable g = new GradientDrawable();
+        float r = UI.dp(this, 28);
+        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        g.setColor((ColorUtil.blend(0xFF14161B, v.tileCol(), 0.85f) & 0x00FFFFFF) | 0xF5000000);
+        panel.setBackground(g);
+        fillSheet();
+        if (!sheetOpen) {
+            sheetOpen = true;
+            scrim.setAlpha(0f);
+            scrim.setVisibility(View.VISIBLE);
+            scrim.animate().alpha(1f).setDuration(dur(220));
+            panel.setTranslationY(lp.height);
+            panel.setVisibility(View.VISIBLE);
+            panel.animate().translationY(0).setDuration(dur(300)).setInterpolator(new DecelerateInterpolator(1.8f));
+        }
     }
 
-    private void closeDrawer() {
-        if (!open) return;
-        open = false;
-        scrim.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() {
-            public void run() { scrim.setVisibility(View.GONE); }
-        });
-        drawer.animate().translationX(-dw).setDuration(180);
+    private void fillSheet() {
+        title.setText(Panels.title(sheetKind));
+        col.removeAllViews();
+        Panels.build(this, sheetKind, col, this);
+    }
+
+    @Override public void rebuild() {
+        if (!sheetOpen) return;
+        final int sy = scroll.getScrollY();
+        UI.theme(true, v.accent());
+        fillSheet();
+        scroll.post(new Runnable() { public void run() { scroll.scrollTo(0, sy); } });
+    }
+
+    private void closeSheet() {
+        if (!sheetOpen) return;
+        sheetOpen = false;
+        scrim.animate().alpha(0f).setDuration(dur(200));
+        panel.animate().translationY(panel.getHeight()).setDuration(dur(240)).setInterpolator(new AccelerateInterpolator())
+            .withEndAction(new Runnable() {
+                public void run() {
+                    panel.setVisibility(View.GONE);
+                    scrim.setVisibility(View.GONE);
+                    UI.theme(false, 0);
+                    refreshAll();
+                }
+            });
     }
 
     @Override public void onBackPressed() {
-        if (open) closeDrawer();
-        else if (Prefs.i(this, "mode", 0) != 0) v.setMode(0);
+        if (sheetOpen) closeSheet();
+        else if (v.getMode() != FlipClockView.M_CLOCK) v.goPage(1);
         else super.onBackPressed();
+    }
+
+    // ------------------------------------------------------------------ refresh / window / brightness
+    private void refreshAll() {
+        applyWindow();
+        applyBrightness();
+        if (v.rev != Prefs.rev(this)) v.reload(); else v.applyPrefs();
+        scheduleAuto();
     }
 
     @Override protected void onResume() {
         super.onResume();
         visible = true;
+        UI.onChange = refreshR;
         applyWindow();
         if (v.rev != Prefs.rev(this)) v.reload();
         v.start();
         scheduleAuto();
         brightRun.run();
         checkBing();
+        if (sheetOpen) { UI.theme(true, v.accent()); rebuild(); }
     }
 
     @Override protected void onPause() {
@@ -129,6 +208,12 @@ public class MainActivity extends Activity implements FlipClockView.Host {
         visible = false;
         v.stop();
         h.removeCallbacksAndMessages(null);
+    }
+
+    @Override protected void onDestroy() {
+        UI.onChange = null;
+        UI.theme(false, 0);
+        super.onDestroy();
     }
 
     @Override public void onWindowFocusChanged(boolean f) {
@@ -157,7 +242,89 @@ public class MainActivity extends Activity implements FlipClockView.Host {
         }
     }
 
-    // ---- Bing daily: refresh the picture once a day when the clock is opened (optional) ----
+    private void setBrightnessPct(int pct, boolean forceLow) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = (!forceLow && pct >= 100) ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, pct / 100f);
+        getWindow().setAttributes(lp);
+    }
+
+    private void applyBrightness() {
+        int lvl = Prefs.i(this, "bright", 100);
+        boolean dim = false;
+        if (Prefs.b(this, "dim_on", false)) {
+            Calendar cal = Calendar.getInstance();
+            int m = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+            int a = Prefs.i(this, "dim_from", 1320), b = Prefs.i(this, "dim_to", 360);
+            dim = a <= b ? (m >= a && m < b) : (m >= a || m < b);
+        }
+        if (dim) lvl = Prefs.i(this, "dim_level", 10);
+        setBrightnessPct(lvl, dim);
+    }
+
+    private final Runnable brightRun = new Runnable() {
+        public void run() { applyBrightness(); h.postDelayed(this, 60000); }
+    };
+
+    @Override public void brightness(int percent, boolean commit) {
+        setBrightnessPct(percent, false);
+        if (commit) Prefs.put(this, "bright", percent);
+    }
+
+    // ------------------------------------------------------------------ navigation to the older full-screen tools
+    private void go(Intent i) {
+        UI.theme(false, 0);
+        startActivity(i);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+    }
+
+    @Override public void openAlarms() { go(new Intent(this, AlarmActivity.class)); }
+    @Override public void openWallhaven() { go(new Intent(this, WallhavenActivity.class)); }
+    @Override public void openSource(boolean pexels) { go(new Intent(this, SourceActivity.class).putExtra("kind", pexels ? "px" : "bing")); }
+    @Override public void about() { go(new Intent(this, CreditActivity.class)); }
+
+    @Override public void screensaver() {
+        try { go(new Intent(Settings.ACTION_DREAM_SETTINGS)); }
+        catch (Exception e) { go(new Intent(Settings.ACTION_DISPLAY_SETTINGS)); }
+    }
+
+    @Override public void pickImage() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType("image/*");
+        UI.theme(false, 0);
+        startActivityForResult(Intent.createChooser(i, "Choose image"), 1);
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req != 1 || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri u = data.getData();
+        final Context c = getApplicationContext();
+        Toast.makeText(this, "Importing…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Img.importBytes(c, Img.readAll(getContentResolver().openInputStream(u)), "bg_local.jpg");
+                    Prefs.put(c, "look", Prefs.A_LOCAL);
+                    Library.record(c, "bg_local.jpg");
+                    runOnUiThread(new Runnable() { public void run() { v.reload(); } });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        public void run() { Toast.makeText(MainActivity.this, "Failed: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    @Override public void reset() {
+        SharedPreferences sp = Prefs.sp(this);
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : new ArrayList<String>(sp.getAll().keySet())) if (!KEEP.contains(k) && !k.startsWith("sw_")) e.remove(k);
+        e.putLong("rev", System.nanoTime()).apply();
+        refreshAll();
+        rebuild();
+    }
+
+    // ------------------------------------------------------------------ Bing daily + Wallhaven auto-update (only while on screen)
     private void checkBing() {
         if (Prefs.i(this, "look", 0) != Prefs.A_BING || !Prefs.b(this, "bing_auto", false)) return;
         final Context c = getApplicationContext();
@@ -171,31 +338,11 @@ public class MainActivity extends Activity implements FlipClockView.Host {
                     if (Prefs.b(c, "wh_wifi", true) && cm.isActiveNetworkMetered()) { Prefs.put(c, "bing_day", -1); return; }
                     Sources.bingAuto(c);
                 } catch (Exception e) { Prefs.put(c, "bing_day", -1); return; }
-                h.post(new Runnable() { public void run() { v.reload(); v.rev = Prefs.rev(c); } });
+                h.post(new Runnable() { public void run() { v.reload(); } });
             }
         }).start();
     }
 
-    // ---- Brightness + optional night dimming schedule (re-checked once a minute while on screen) ----
-    private final Runnable brightRun = new Runnable() {
-        public void run() {
-            int lvl = Prefs.i(MainActivity.this, "bright", 100);
-            boolean dim = false;
-            if (Prefs.b(MainActivity.this, "dim_on", false)) {
-                Calendar cal = Calendar.getInstance();
-                int m = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-                int a = Prefs.i(MainActivity.this, "dim_from", 1320), b = Prefs.i(MainActivity.this, "dim_to", 360);
-                dim = a <= b ? (m >= a && m < b) : (m >= a || m < b);
-            }
-            if (dim) lvl = Prefs.i(MainActivity.this, "dim_level", 10);
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.screenBrightness = (!dim && lvl >= 100) ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, lvl / 100f);
-            getWindow().setAttributes(lp);
-            h.postDelayed(this, 60000);
-        }
-    };
-
-    // ---- Wallhaven auto-update: only runs while this screen is visible. No service, no alarms. ----
     private final Runnable autoRun = new Runnable() {
         public void run() {
             final Context c = getApplicationContext();
@@ -207,9 +354,7 @@ public class MainActivity extends Activity implements FlipClockView.Host {
                         ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
                         if (!(wifiOnly && cm.isActiveNetworkMetered())) Wallhaven.autoUpdate(c);
                     } catch (Exception ignored) { }
-                    h.post(new Runnable() {
-                        public void run() { v.reload(); v.rev = Prefs.rev(c); scheduleAuto(); }
-                    });
+                    h.post(new Runnable() { public void run() { v.reload(); scheduleAuto(); } });
                 }
             }).start();
         }
