@@ -46,9 +46,13 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     private View scrim;
     private LinearLayout panel, col;
     private ScrollView scroll;
+    private FrameLayout body;
     private TextView title;
     private boolean sheetOpen;
-    private int sheetKind;
+    private final ArrayList<Page> stack = new ArrayList<Page>();
+
+    /** One screen inside the sheet: either rows built into a scrolling column, or a full view (e.g. the wallpaper browser). */
+    private static final class Page { String title; Panels.PageBuilder b; View view; }
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable refreshR = new Runnable() { public void run() { refreshAll(); } };
 
@@ -100,7 +104,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 6));
         BackButton back = new BackButton(this);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { closeSheet(); } });
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { pop(); } });
         header.addView(back, new LinearLayout.LayoutParams(UI.dp(this, 40), UI.dp(this, 40)));
         title = new TextView(this);
         title.setTextSize(20);
@@ -115,15 +119,15 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(UI.dp(this, 16), UI.dp(this, 4), UI.dp(this, 16), UI.dp(this, 28));
         scroll.addView(col);
-        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        body = new FrameLayout(this);
+        panel.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         root.addView(panel);
     }
 
     private int dur(int ms) { return Prefs.b(this, "reduce_anim", false) ? 0 : ms; }
 
     // ------------------------------------------------------------------ sheets
-    @Override public void openSheet(int kind) {
-        sheetKind = kind;
+    @Override public void openSheet(final int kind) {
         UI.theme(true, v.accent());
         UI.onChange = refreshR;
         boolean land = root.getWidth() > root.getHeight();
@@ -135,7 +139,12 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         g.setColor((ColorUtil.blend(0xFF14161B, v.tileCol(), 0.85f) & 0x00FFFFFF) | 0xF5000000);
         panel.setBackground(g);
-        fillSheet();
+        stack.clear();
+        Page first = new Page();
+        first.title = Panels.title(kind);
+        first.b = new Panels.PageBuilder() { public void build(LinearLayout c) { Panels.build(MainActivity.this, kind, c, MainActivity.this); } };
+        stack.add(first);
+        render(0);
         if (!sheetOpen) {
             sheetOpen = true;
             scrim.setAlpha(0f);
@@ -147,17 +156,57 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         }
     }
 
-    private void fillSheet() {
-        title.setText(Panels.title(sheetKind));
-        col.removeAllViews();
-        Panels.build(this, sheetKind, col, this);
+    private void render(int dir) {
+        Page p = stack.get(stack.size() - 1);
+        title.setText(p.title);
+        body.removeAllViews();
+        UI.theme(true, v.accent());
+        UI.onChange = refreshR;
+        if (p.view != null) body.addView(p.view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        else {
+            col.removeAllViews();
+            p.b.build(col);
+            body.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            scroll.scrollTo(0, 0);
+        }
+        if (dir != 0 && sheetOpen) {   // pages slide in from the side
+            body.setAlpha(0f);
+            body.setTranslationX(dir * UI.dp(this, 40));
+            body.animate().alpha(1f).translationX(0).setDuration(dur(220)).setInterpolator(new DecelerateInterpolator());
+        } else { body.setAlpha(1f); body.setTranslationX(0); }
     }
 
-    @Override public void rebuild() {
+    @Override public void push(String t, Panels.PageBuilder b) {
+        Page p = new Page();
+        p.title = t; p.b = b;
+        stack.add(p);
+        render(1);
+    }
+
+    @Override public void pushView(String t, View view) {
+        Page p = new Page();
+        p.title = t; p.view = view;
+        stack.add(p);
+        render(1);
+    }
+
+    /** The sheet's back button: previous page, or close the sheet when on the first page. */
+    @Override public void pop() {
         if (!sheetOpen) return;
+        if (stack.size() > 1) { stack.remove(stack.size() - 1); render(-1); }
+        else closeSheet();
+    }
+
+    @Override public void switchSheet(int kind) { openSheet(kind); }
+
+    @Override public void rebuild() {
+        if (!sheetOpen || stack.isEmpty()) return;
+        Page p = stack.get(stack.size() - 1);
+        if (p.view != null) return;
         final int sy = scroll.getScrollY();
         UI.theme(true, v.accent());
-        fillSheet();
+        col.removeAllViews();
+        p.b.build(col);
         scroll.post(new Runnable() { public void run() { scroll.scrollTo(0, sy); } });
     }
 
@@ -170,6 +219,8 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
                 public void run() {
                     panel.setVisibility(View.GONE);
                     scrim.setVisibility(View.GONE);
+                    body.removeAllViews();
+                    stack.clear();
                     UI.theme(false, 0);
                     refreshAll();
                 }
@@ -177,7 +228,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     }
 
     @Override public void onBackPressed() {
-        if (sheetOpen) closeSheet();
+        if (sheetOpen) pop();
         else if (v.getMode() != FlipClockView.M_CLOCK) v.goPage(1);
         else super.onBackPressed();
     }
@@ -200,7 +251,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         scheduleAuto();
         brightRun.run();
         checkBing();
-        if (sheetOpen) { UI.theme(true, v.accent()); rebuild(); }
+        if (sheetOpen) { UI.theme(true, v.accent()); UI.onChange = refreshR; rebuild(); }
     }
 
     @Override protected void onPause() {
@@ -278,8 +329,8 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     }
 
     @Override public void openAlarms() { go(new Intent(this, AlarmActivity.class)); }
-    @Override public void openWallhaven() { go(new Intent(this, WallhavenActivity.class)); }
-    @Override public void openSource(boolean pexels) { go(new Intent(this, SourceActivity.class).putExtra("kind", pexels ? "px" : "bing")); }
+    @Override public void openWallhaven() { pushView("Wallhaven", new Browser(this, "wh", this)); }
+    @Override public void openSource(boolean pexels) { pushView(pexels ? "Pexels" : "Bing daily", new Browser(this, pexels ? "px" : "bing", this)); }
     @Override public void about() { go(new Intent(this, CreditActivity.class)); }
 
     @Override public void screensaver() {

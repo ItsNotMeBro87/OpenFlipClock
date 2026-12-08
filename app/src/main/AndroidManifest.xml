@@ -28,9 +28,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".WallhavenActivity" android:label="Wallhaven" />
         <activity android:name=".CreditActivity" android:label="Credit" />
-        <activity android:name=".SourceActivity" />
         <activity
             android:name=".AlarmActivity"
             android:label="Alarms"

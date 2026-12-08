@@ -340,21 +340,21 @@ public class FlipClockView extends View {
             dot[i].set(cx - 11 * dp, cy - 11 * dp, cx + 11 * dp, cy + 11 * dp);
         }
         float mg = Math.min(w, h) * (tl ? 0.035f : 0.05f), gap = mg;
-        float left = 0, right = w, top = 0, bottom = h, btnTop = h;
+        float leftRes = 0, rightRes = 0, topRes = 0, botRes = 0, btnTop = h;   // space taken by toggles / buttons / HUD
         nBtn = 0;
         hasTgl = tl;
         if (tl) {
-            top = (land ? (showBat ? 64 : 56) : (showBat ? 100 : 92)) * dp + inset * 0.5f;
+            topRes = (land ? (showBat ? 64 : 56) : (showBat ? 100 : 92)) * dp + inset * 0.5f;
             float ts = 40 * dp;
             if (!land) {   // two round toggle icons, top centre
                 float y0 = 20 * dp + inset * 0.3f;
                 tgl[0].set(w / 2f - ts - 6 * dp, y0, w / 2f - 6 * dp, y0 + ts);
                 tgl[1].set(w / 2f + 6 * dp, y0, w / 2f + 6 * dp + ts, y0 + ts);
-            } else {       // landscape: toggle icons on the left side
-                float x0 = 12 * dp + inset * 0.5f, cy = (top + h) / 2f;
+            } else {       // landscape: toggle icons on the left, exactly at the vertical middle of the screen
+                float x0 = 12 * dp + inset * 0.5f, cy = h / 2f;
                 tgl[0].set(x0, cy - ts - 6 * dp, x0 + ts, cy - 6 * dp);
                 tgl[1].set(x0, cy + 6 * dp, x0 + ts, cy + 6 * dp + ts);
-                left = 64 * dp;
+                leftRes = 64 * dp;
             }
             int[] ids; float[] wt;
             if (mode == M_POMO) { ids = new int[]{B_PRESET, B_START, B_SKIP, B_STOP}; wt = new float[]{1.5f, 1.2f, 1f, 1f}; }
@@ -365,7 +365,7 @@ public class FlipClockView extends View {
             if (!land || btnPos == 0) {   // buttons in a row at the bottom (always in portrait)
                 float by = h - 20 * dp - bh - inset * 0.5f, rowW = Math.min(w - 2 * mg, 520 * dp), x = (w - rowW) / 2f, sum = 0;
                 btnTop = by;
-                bottom = by - 14 * dp;
+                botRes = h - (by - 14 * dp);
                 for (float v : wt) sum += v;
                 float usable = rowW - g * (ids.length - 1);
                 for (int i = 0; i < ids.length; i++) {
@@ -375,13 +375,13 @@ public class FlipClockView extends View {
                     x += bw + g;
                 }
             } else {                      // landscape: buttons in a column on the left or right
-                float colW = 170 * dp, baseLeft = left;
+                float colW = 170 * dp, baseLeft = leftRes;
                 boolean leftSide = btnPos == 1;
-                if (leftSide) left = baseLeft + colW; else right = w - colW;
-                float bx0 = leftSide ? baseLeft + 8 * dp : right + 8 * dp;
+                if (leftSide) leftRes = baseLeft + colW; else rightRes = colW;
+                float bx0 = leftSide ? baseLeft + 8 * dp : w - colW + 8 * dp;
                 float bx1 = leftSide ? baseLeft + colW - 8 * dp : w - 12 * dp - inset * 0.5f;
                 float totalH = ids.length * bh + (ids.length - 1) * g;
-                float y = top + Math.max(0, (h - top - mg - totalH) / 2f);
+                float y = Math.max(topRes, (h - totalH) / 2f);
                 for (int i = 0; i < ids.length; i++) {
                     btn[i].set(bx0, y, bx1, y + bh);
                     btnId[i] = ids[i];
@@ -390,19 +390,21 @@ public class FlipClockView extends View {
             }
             nBtn = ids.length;
         }
-        float availW = right - left, availH = bottom - top, side, cap, scale = getScale();
+        // the tiles are centred on the middle of the screen: reserve the same space on both sides
+        float sideRes = Math.max(leftRes, rightRes), vRes = Math.max(topRes, botRes);
+        float availW = w - 2 * sideRes, availH = h - 2 * vRes, side, cap, scale = getScale();
         if (!land) {
             side = Math.max(10, Math.min(availW - 2 * mg, (availH - gap - 2 * mg) / 2f));
             cap = Math.min(w - mg, (h - gap - mg) / 2f);     // sizes above 100% may grow up to the screen edge
             side = Math.min(side * scale, cap);
-            float x = left + (availW - side) / 2f, y0 = top + (availH - 2 * side - gap) / 2f;
+            float x = (w - side) / 2f, y0 = (h - 2 * side - gap) / 2f;
             hr.set(x, y0, x + side, y0 + side);
             mr.set(x, y0 + side + gap, x + side, y0 + 2 * side + gap);
         } else {
             side = Math.max(10, Math.min((availW - gap - 2 * mg) / 2f, availH - 2 * mg));
             cap = Math.min((w - gap - mg) / 2f, h - mg);
             side = Math.min(side * scale, cap);
-            float x0 = left + (availW - 2 * side - gap) / 2f, y0 = top + (availH - side) / 2f;
+            float x0 = (w - 2 * side - gap) / 2f, y0 = (h - side) / 2f;
             hr.set(x0, y0, x0 + side, y0 + side);
             mr.set(x0 + side + gap, y0, x0 + 2 * side + gap, y0 + side);
         }
@@ -741,13 +743,13 @@ public class FlipClockView extends View {
         hudP.setTextSize(16 * dp);
         hudP.setLetterSpacing(0.12f);
         hudP.setTextAlign(Paint.Align.CENTER);
-        float cx = land ? (hr.left + mr.right) / 2f : w / 2f;
+        float cx = w / 2f;
         c.drawText(stateLabel, cx, (land ? 34 : 76) * dp + inset * 0.3f, hudP);
         hudP.setLetterSpacing(0f);
         hudP.setColor((hudColor & 0x00FFFFFF) | 0xAA000000);
         hudP.setTextSize(12 * dp);
         c.drawText(lineText, cx, (land ? 52 : 92) * dp + inset * 0.3f, hudP);
-        for (int i = 0; i < nBtn; i++) drawButton(c, btn[i], labelFor(btnId[i]), btnId[i] == B_START || btnId[i] == B_FLOW || btnId[i] == B_SWGO || btnId[i] == B_TGO, btnId[i] == pressedId);
+        for (int i = 0; i < nBtn; i++) drawButton(c, btn[i], btnId[i], btnId[i] == B_START || btnId[i] == B_FLOW || btnId[i] == B_SWGO || btnId[i] == B_TGO, btnId[i] == pressedId);
         if (hasTgl) {
             int sel = (mode == M_POMO || mode == M_STOP) ? 0 : 1;
             int[] ic = mode <= M_FLOW ? new int[]{IC_TOMATO, IC_WAVE} : new int[]{IC_WATCH, IC_GLASS};
@@ -761,34 +763,99 @@ public class FlipClockView extends View {
         }
     }
 
-    private String labelFor(int id) {
+    private static final int G_PLAY = 1, G_PAUSE = 2, G_SKIP = 3, G_STOP = 4, G_CUP = 5, G_FLAG = 6, G_RESET = 7, G_CHECK = 8;
+
+    private int glyphFor(int id) {
         Context c = getContext();
         switch (id) {
-            case B_PRESET: return Timers.focusMin(c) + " / " + Timers.breakMin(c) + " min ▲";
-            case B_START: return Timers.pState(c) == 0 ? "Start" : (Timers.pPaused(c) ? "Resume" : "Pause");
-            case B_SKIP: return "Skip";
-            case B_STOP: return "Stop";
-            case B_FLOW: return Timers.fState(c) == 1 ? "Break" : "Start";
-            case B_SWGO: return Timers.swState(c) == 1 ? "Pause" : (Timers.swState(c) == 2 ? "Resume" : "Start");
-            case B_LAP: return "Lap";
-            case B_SWRST: return "Reset";
-            case B_TGO: { int s = Timers.tmState(c); return s == 1 ? "Pause" : s == 2 ? "Resume" : s == 3 ? "Restart" : "Start"; }
-            case B_TRST: return "Reset";
-            default: return "End Session";
+            case B_START: return Timers.pState(c) == 0 || Timers.pPaused(c) ? G_PLAY : G_PAUSE;
+            case B_SKIP: return G_SKIP;
+            case B_STOP: return G_STOP;
+            case B_FLOW: return Timers.fState(c) == 1 ? G_CUP : G_PLAY;      // cup = take a break
+            case B_FEND: return G_CHECK;
+            case B_SWGO: return Timers.swState(c) == 1 ? G_PAUSE : G_PLAY;
+            case B_LAP: return G_FLAG;
+            case B_SWRST: return G_RESET;
+            case B_TGO: { int s = Timers.tmState(c); return s == 1 ? G_PAUSE : (s == 3 ? G_RESET : G_PLAY); }
+            default: return G_RESET;
         }
     }
 
-    private void drawButton(Canvas c, RectF r, String label, boolean primary, boolean pressed) {
+    private void drawButton(Canvas c, RectF r, int id, boolean primary, boolean pressed) {
         c.save();
         if (pressed) c.scale(0.94f, 0.94f, r.centerX(), r.centerY());   // springy press feedback
         btnP.setStyle(Paint.Style.FILL);
         btnP.setColor(primary ? digitColor : tileColor);
         c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, btnP);
-        btnP.setColor(primary ? tileColor : digitColor);
-        btnP.setTextSize(15 * dp);
-        btnP.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label, r.centerX(), r.centerY() - (btnP.ascent() + btnP.descent()) / 2f, btnP);
+        int col = primary ? tileColor : digitColor;
+        if (id == B_PRESET) {   // the only text button: it shows the focus / rest minutes
+            btnP.setColor(col);
+            btnP.setTextSize(15 * dp);
+            btnP.setTextAlign(Paint.Align.CENTER);
+            Context cx = getContext();
+            c.drawText(Timers.focusMin(cx) + " / " + Timers.breakMin(cx) + " min ▲", r.centerX(), r.centerY() - (btnP.ascent() + btnP.descent()) / 2f, btnP);
+        } else {
+            drawGlyph(c, glyphFor(id), r.centerX(), r.centerY(), r.height() * 0.32f, col);
+        }
         c.restore();
+    }
+
+    private void drawGlyph(Canvas c, int g, float cx, float cy, float r, int col) {
+        iconP.setColor(col);
+        iconP.setStrokeWidth(Math.max(1.8f * dp, r * 0.16f));
+        iconP.setStrokeCap(Paint.Cap.ROUND);
+        iconP.setStrokeJoin(Paint.Join.ROUND);
+        Path p = new Path();
+        switch (g) {
+            case G_PLAY:
+                iconP.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.moveTo(cx - 0.4f * r, cy - 0.6f * r); p.lineTo(cx + 0.6f * r, cy); p.lineTo(cx - 0.4f * r, cy + 0.6f * r); p.close();
+                c.drawPath(p, iconP);
+                break;
+            case G_PAUSE:
+                iconP.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(new RectF(cx - 0.55f * r, cy - 0.6f * r, cx - 0.15f * r, cy + 0.6f * r), 0.1f * r, 0.1f * r, iconP);
+                c.drawRoundRect(new RectF(cx + 0.15f * r, cy - 0.6f * r, cx + 0.55f * r, cy + 0.6f * r), 0.1f * r, 0.1f * r, iconP);
+                break;
+            case G_SKIP:
+                iconP.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.moveTo(cx - 0.55f * r, cy - 0.55f * r); p.lineTo(cx + 0.35f * r, cy); p.lineTo(cx - 0.55f * r, cy + 0.55f * r); p.close();
+                c.drawPath(p, iconP);
+                c.drawLine(cx + 0.6f * r, cy - 0.55f * r, cx + 0.6f * r, cy + 0.55f * r, iconP);
+                break;
+            case G_STOP:
+                iconP.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(new RectF(cx - 0.5f * r, cy - 0.5f * r, cx + 0.5f * r, cy + 0.5f * r), 0.15f * r, 0.15f * r, iconP);
+                break;
+            case G_CUP:
+                iconP.setStyle(Paint.Style.STROKE);
+                p.moveTo(cx - 0.55f * r, cy - 0.2f * r); p.lineTo(cx + 0.35f * r, cy - 0.2f * r);
+                p.lineTo(cx + 0.25f * r, cy + 0.5f * r); p.lineTo(cx - 0.45f * r, cy + 0.5f * r); p.close();
+                c.drawPath(p, iconP);
+                c.drawArc(new RectF(cx + 0.15f * r, cy - 0.1f * r, cx + 0.7f * r, cy + 0.35f * r), -90, 180, false, iconP);
+                c.drawLine(cx - 0.15f * r, cy - 0.5f * r, cx - 0.15f * r, cy - 0.75f * r, iconP);
+                break;
+            case G_FLAG:
+                iconP.setStyle(Paint.Style.STROKE);
+                c.drawLine(cx - 0.45f * r, cy - 0.7f * r, cx - 0.45f * r, cy + 0.7f * r, iconP);
+                iconP.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.moveTo(cx - 0.45f * r, cy - 0.7f * r); p.lineTo(cx + 0.6f * r, cy - 0.35f * r); p.lineTo(cx - 0.45f * r, cy); p.close();
+                c.drawPath(p, iconP);
+                break;
+            case G_CHECK:
+                iconP.setStyle(Paint.Style.STROKE);
+                p.moveTo(cx - 0.6f * r, cy); p.lineTo(cx - 0.15f * r, cy + 0.45f * r); p.lineTo(cx + 0.65f * r, cy - 0.45f * r);
+                c.drawPath(p, iconP);
+                break;
+            default: {   // reset: circular arrow
+                iconP.setStyle(Paint.Style.STROKE);
+                c.drawArc(new RectF(cx - 0.6f * r, cy - 0.6f * r, cx + 0.6f * r, cy + 0.6f * r), -50, 280, false, iconP);
+                float ex = cx - 0.386f * r, ey = cy - 0.46f * r;   // end of the arc (230 degrees)
+                iconP.setStyle(Paint.Style.FILL);
+                p.moveTo(ex + 0.3f * r, ey - 0.25f * r); p.lineTo(ex + 0.16f * r, ey + 0.25f * r); p.lineTo(ex - 0.2f * r, ey - 0.2f * r); p.close();
+                c.drawPath(p, iconP);
+            }
+        }
     }
 
     private void drawIcon(Canvas c, int id, float cx, float cy, float r, int col) {

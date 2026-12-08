@@ -14,7 +14,7 @@ import android.widget.*;
  * the clock's accent colour; the old full-screen activities keep the plain light style.
  */
 final class UI {
-    static final String VERSION = "v0.3.0 Beta";
+    static final String VERSION = "v0.3.1 Beta";
 
     interface IntCb { void run(int v); }
 
@@ -207,11 +207,32 @@ final class UI {
 
     static String colorName(int v) { return v == 0 ? "Automatic" : String.format("#%06X", v & 0xFFFFFF); }
 
-    static View colorRow(final Context c, final String title, final String key) {
+    static View colorRow(Context c, String title, String key) { return colorRow(c, title, key, null); }
+
+    static View colorRow(final Context c, final String title, final String key, final Panels.Actions act) {
         final boolean dk = dark;
         final LinearLayout r = row(c, title, colorName(Prefs.i(c, key, 0)));
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (act != null) {   // in-app page: colour wheel + Select / Automatic, with the sheet's back button
+                    act.push(title, new Panels.PageBuilder() {
+                        public void build(LinearLayout col) {
+                            final ColorPicker pk = new ColorPicker(c, Prefs.i(c, key, 0));
+                            col.addView(pk, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                            Button sel = button(c, "Select", new View.OnClickListener() {
+                                public void onClick(View x) { Prefs.put(c, key, pk.getColor()); changed(); act.pop(); }
+                            });
+                            Button auto = button(c, "Automatic", new View.OnClickListener() {
+                                public void onClick(View x) { Prefs.put(c, key, 0); changed(); act.pop(); }
+                            });
+                            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) sel.getLayoutParams();
+                            if (lp != null) lp.topMargin = dp(c, 16);
+                            col.addView(sel);
+                            col.addView(auto);
+                        }
+                    });
+                    return;
+                }
                 final ColorPicker cp = new ColorPicker(c, Prefs.i(c, key, 0));
                 LinearLayout l = new LinearLayout(c);
                 int p = dp(c, 16);

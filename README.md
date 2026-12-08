@@ -39,3 +39,8 @@ size sliders up to 130%.
 One-screen app: three swipeable pages (Stopwatch/Timer | FlipClock | Pomodoro/Flowmodoro), tap for an icon bar,
 pinch to resize, hold + drag for brightness, swipe up for in-app settings sheets (no more separate settings page),
 rounded modern style, page transitions, stopwatch and timer, wallpaper library storage (recent 20 + stars).
+
+## v0.3.1 Beta changes
+Appearance sheet with Dark / Light / Custom swatches, Favorites (starred, kept) and Recent (last 20) wallpapers;
+color picker and the Wallhaven / Pexels / Bing browsers now open inside the app (sheet pages with a back button);
+timer pages: tiles truly centered, side toggle exactly mid-screen, icon buttons instead of text.

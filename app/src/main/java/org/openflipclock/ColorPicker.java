@@ -1,6 +1,7 @@
 package org.openflipclock;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.view.MotionEvent;
 import android.view.View;
@@ -36,16 +37,19 @@ final class ColorPicker extends LinearLayout {
         side.setPadding(land ? UI.dp(c, 16) : 0, UI.dp(c, 8), 0, 0);
         TextView lab = new TextView(c);
         lab.setText("Brightness");
+        if (UI.dark) lab.setTextColor(UI.cText);
         side.addView(lab);
         SeekBar sb = new SeekBar(c);
         sb.setMax(100);
         sb.setProgress((int) (val * 100));
+        if (UI.dark) { sb.setProgressTintList(ColorStateList.valueOf(UI.cAccent)); sb.setThumbTintList(ColorStateList.valueOf(UI.cAccent)); }
         side.addView(sb);
         preview = new View(c);
         LayoutParams pl = new LayoutParams(LayoutParams.MATCH_PARENT, UI.dp(c, 40));
         pl.topMargin = UI.dp(c, 12);
         side.addView(preview, pl);
         hex = new TextView(c);
+        if (UI.dark) hex.setTextColor(UI.cText);
         hex.setPadding(0, UI.dp(c, 6), 0, 0);
         side.addView(hex);
         addView(side, land ? new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) : new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
