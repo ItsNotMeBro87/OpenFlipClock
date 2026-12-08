@@ -37,9 +37,9 @@ public class FlipClockView extends View {
 
     private static final int FLIP_MS = 420, TRANS_MS = 300, BAR_MS = 240, HOLD_MS = 380;
     private static final int B_PRESET = 1, B_START = 2, B_SKIP = 3, B_STOP = 4, B_FLOW = 5, B_FEND = 6,
-            B_SWGO = 7, B_LAP = 8, B_SWRST = 9, B_TGO = 10, B_TRST = 11;
+            B_SWGO = 7, B_LAP = 8, B_SWRST = 9, B_TGO = 10, B_TRST = 11, B_LAPS = 12;
     private static final int A_SET_CLOCK = 1, A_ALARM = 2, A_APPEAR = 3, A_GLOBAL = 4, A_SET_PF = 5, A_SET_SW = 6;
-    private static final int IC_GEAR = 1, IC_BELL = 2, IC_IMAGE = 3, IC_SLIDERS = 4, IC_TOMATO = 5, IC_WAVE = 6, IC_WATCH = 7, IC_GLASS = 8, IC_SUN = 9;
+    private static final int IC_GEAR = 1, IC_BELL = 2, IC_IMAGE = 3, IC_SLIDERS = 4, IC_TOMATO = 5, IC_WAVE = 6, IC_WATCH = 7, IC_GLASS = 8, IC_SUN = 9, IC_COG = 10;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float dp;
@@ -356,34 +356,34 @@ public class FlipClockView extends View {
                 tgl[1].set(x0, cy + 6 * dp, x0 + ts, cy + 6 * dp + ts);
                 leftRes = 64 * dp;
             }
-            int[] ids; float[] wt;
-            if (mode == M_POMO) { ids = new int[]{B_PRESET, B_START, B_SKIP, B_STOP}; wt = new float[]{1.5f, 1.2f, 1f, 1f}; }
-            else if (mode == M_FLOW) { ids = new int[]{B_FLOW, B_FEND}; wt = new float[]{1f, 1f}; }
-            else if (mode == M_STOP) { ids = new int[]{B_SWGO, B_LAP, B_SWRST}; wt = new float[]{1.3f, 1f, 1f}; }
-            else { ids = new int[]{B_TGO, B_TRST}; wt = new float[]{1.3f, 1f}; }
-            float bh = 44 * dp, g = 8 * dp;
-            if (!land || btnPos == 0) {   // buttons in a row at the bottom (always in portrait)
-                float by = h - 20 * dp - bh - inset * 0.5f, rowW = Math.min(w - 2 * mg, 520 * dp), x = (w - rowW) / 2f, sum = 0;
+            int[] ids;
+            if (mode == M_POMO) ids = new int[]{B_PRESET, B_START, B_SKIP, B_STOP};
+            else if (mode == M_FLOW) ids = new int[]{B_FLOW, B_FEND};
+            else if (mode == M_STOP) ids = new int[]{B_SWGO, B_LAP, B_SWRST, B_LAPS};
+            else ids = new int[]{B_TGO, B_TRST};
+            float bh = 44 * dp, g = 10 * dp, iw = 60 * dp, presetW = 120 * dp;   // every icon button has exactly the same size
+            if (!land || btnPos == 0) {   // buttons in a centred row at the bottom (always in portrait)
+                float by = h - 20 * dp - bh - inset * 0.5f, total = (ids.length - 1) * g;
+                for (int id : ids) total += id == B_PRESET ? presetW : iw;
+                float x = (w - total) / 2f;
                 btnTop = by;
                 botRes = h - (by - 14 * dp);
-                for (float v : wt) sum += v;
-                float usable = rowW - g * (ids.length - 1);
                 for (int i = 0; i < ids.length; i++) {
-                    float bw = usable * wt[i] / sum;
+                    float bw = ids[i] == B_PRESET ? presetW : iw;
                     btn[i].set(x, by, x + bw, by + bh);
                     btnId[i] = ids[i];
                     x += bw + g;
                 }
-            } else {                      // landscape: buttons in a column on the left or right
+            } else {                      // landscape: buttons in a column on the left or right, centred in it
                 float colW = 170 * dp, baseLeft = leftRes;
                 boolean leftSide = btnPos == 1;
                 if (leftSide) leftRes = baseLeft + colW; else rightRes = colW;
-                float bx0 = leftSide ? baseLeft + 8 * dp : w - colW + 8 * dp;
-                float bx1 = leftSide ? baseLeft + colW - 8 * dp : w - 12 * dp - inset * 0.5f;
+                float ccx = leftSide ? baseLeft + colW / 2f : w - colW / 2f - inset * 0.25f;
                 float totalH = ids.length * bh + (ids.length - 1) * g;
                 float y = Math.max(topRes, (h - totalH) / 2f);
                 for (int i = 0; i < ids.length; i++) {
-                    btn[i].set(bx0, y, bx1, y + bh);
+                    float bw = ids[i] == B_PRESET ? presetW : iw;
+                    btn[i].set(ccx - bw / 2f, y, ccx + bw / 2f, y + bh);
                     btnId[i] = ids[i];
                     y += bh + g;
                 }
@@ -420,7 +420,7 @@ public class FlipClockView extends View {
 
         // icon bar (appears on tap)
         int[] ids = mode == M_CLOCK ? new int[]{A_SET_CLOCK, A_ALARM, A_APPEAR, A_GLOBAL}
-                : (mode <= M_FLOW ? new int[]{A_SET_PF, A_GLOBAL} : new int[]{A_SET_SW, A_GLOBAL});
+                : (mode <= M_FLOW ? new int[]{A_SET_PF} : new int[]{A_SET_SW});
         nBar = ids.length;
         float is = 48 * dp, ig = 8 * dp, pad = 10 * dp, bw = nBar * is + (nBar - 1) * ig + 2 * pad, bh = is + 2 * pad;
         float bx = (w - bw) / 2f, by = h - 24 * dp - bh - inset * 0.5f;
@@ -763,7 +763,7 @@ public class FlipClockView extends View {
         }
     }
 
-    private static final int G_PLAY = 1, G_PAUSE = 2, G_SKIP = 3, G_STOP = 4, G_CUP = 5, G_FLAG = 6, G_RESET = 7, G_CHECK = 8;
+    private static final int G_PLAY = 1, G_PAUSE = 2, G_SKIP = 3, G_STOP = 4, G_CUP = 5, G_FLAG = 6, G_RESET = 7, G_CHECK = 8, G_LIST = 9;
 
     private int glyphFor(int id) {
         Context c = getContext();
@@ -775,6 +775,7 @@ public class FlipClockView extends View {
             case B_FEND: return G_CHECK;
             case B_SWGO: return Timers.swState(c) == 1 ? G_PAUSE : G_PLAY;
             case B_LAP: return G_FLAG;
+            case B_LAPS: return G_LIST;
             case B_SWRST: return G_RESET;
             case B_TGO: { int s = Timers.tmState(c); return s == 1 ? G_PAUSE : (s == 3 ? G_RESET : G_PLAY); }
             default: return G_RESET;
@@ -842,6 +843,12 @@ public class FlipClockView extends View {
                 p.moveTo(cx - 0.45f * r, cy - 0.7f * r); p.lineTo(cx + 0.6f * r, cy - 0.35f * r); p.lineTo(cx - 0.45f * r, cy); p.close();
                 c.drawPath(p, iconP);
                 break;
+            case G_LIST:
+                iconP.setStyle(Paint.Style.STROKE);
+                for (int i = -1; i <= 1; i++) c.drawLine(cx - 0.25f * r, cy + i * 0.5f * r, cx + 0.65f * r, cy + i * 0.5f * r, iconP);
+                iconP.setStyle(Paint.Style.FILL);
+                for (int i = -1; i <= 1; i++) c.drawCircle(cx - 0.65f * r, cy + i * 0.5f * r, 0.1f * r, iconP);
+                break;
             case G_CHECK:
                 iconP.setStyle(Paint.Style.STROKE);
                 p.moveTo(cx - 0.6f * r, cy); p.lineTo(cx - 0.15f * r, cy + 0.45f * r); p.lineTo(cx + 0.65f * r, cy - 0.45f * r);
@@ -872,6 +879,22 @@ public class FlipClockView extends View {
                     c.drawLine(cx + (float) Math.cos(a) * r * 0.64f, cy + (float) Math.sin(a) * r * 0.64f,
                             cx + (float) Math.cos(a) * r * 0.9f, cy + (float) Math.sin(a) * r * 0.9f, iconP);
                 }
+                break;
+            }
+            case IC_COG: {
+                Path p = new Path();
+                float ro = 0.92f * r, ri = 0.68f * r;
+                double[] da = {-14, -8, 8, 14};
+                float[] rr = {ri, ro, ro, ri};
+                for (int i = 0; i < 8; i++)
+                    for (int k = 0; k < 4; k++) {
+                        double t = i * Math.PI / 4 + Math.toRadians(da[k]);
+                        float x = cx + (float) Math.cos(t) * rr[k], y = cy + (float) Math.sin(t) * rr[k];
+                        if (i == 0 && k == 0) p.moveTo(x, y); else p.lineTo(x, y);
+                    }
+                p.close();
+                c.drawPath(p, iconP);
+                c.drawCircle(cx, cy, 0.3f * r, iconP);
                 break;
             }
             case IC_BELL: {
@@ -969,8 +992,7 @@ public class FlipClockView extends View {
         c.drawRoundRect(barBg, barBg.height() / 2f, barBg.height() / 2f, btnP);
         int[] ic = {IC_GEAR, IC_BELL, IC_IMAGE, IC_SLIDERS};
         for (int i = 0; i < nBar; i++) {
-            int icon = barAct[i] == A_SET_CLOCK || barAct[i] == A_SET_PF || barAct[i] == A_SET_SW ? IC_GEAR
-                    : barAct[i] == A_ALARM ? IC_BELL : barAct[i] == A_APPEAR ? IC_IMAGE : IC_SLIDERS;
+            int icon = barAct[i] == A_GLOBAL ? IC_COG : barAct[i] == A_ALARM ? IC_BELL : barAct[i] == A_APPEAR ? IC_IMAGE : IC_SLIDERS;
             drawIcon(c, icon, barR[i].centerX(), barR[i].centerY(), barR[i].width() * 0.36f, digitColor);
         }
         c.restoreToCount(layer);
@@ -1112,7 +1134,7 @@ public class FlipClockView extends View {
                 pressedId = 0;
                 if (holdMode) { holdMode = false; if (host != null) host.brightness(brightPct, true); invalidate(); return true; }
                 float dx = e.getX() - downX, dy = e.getY() - downY, adx = Math.abs(dx), ady = Math.abs(dy);
-                if (slideActive || (slideTile != 0 && moved)) { slideActive = false; invalidate(); return true; }
+                if (slideActive) { slideActive = false; invalidate(); return true; }
                 if (!moved) { handleTap(e.getX(), e.getY()); invalidate(); return true; }
                 if (adx > 64 * dp && adx > ady * 1.4f && downX > 12 * dp && downX < getWidth() - 12 * dp) {
                     goPage(dx > 0 ? curPage() - 1 : curPage() + 1);        // swipe right -> Stopwatch side, left -> Pomodoro side
@@ -1171,6 +1193,7 @@ public class FlipClockView extends View {
             case B_SWGO: Timers.swStartPause(c, now); break;
             case B_LAP: Timers.swLap(c, now); break;
             case B_SWRST: Timers.swReset(c); break;
+            case B_LAPS: if (host != null) host.openSheet(Panels.K_LAPS); return;
             case B_TGO: Timers.tmStartPause(c, now); break;
             case B_TRST: Timers.tmReset(c); break;
             default: break;

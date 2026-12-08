@@ -31,7 +31,7 @@ import java.util.Locale;
 
 /** Builds the rows of each in-app sheet. Every sheet lives inside the clock screen (no separate pages). */
 final class Panels {
-    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4;
+    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4, K_LAPS = 5;
     static final String[] DATE_FMT = {"yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd", "d MMM yyyy", "EEE, d MMM"};
 
     interface PageBuilder { void build(LinearLayout col); }
@@ -56,6 +56,7 @@ final class Panels {
             case K_APPEARANCE: return "Appearance";
             case K_PF: return "Pomodoro / Flowmodoro";
             case K_SW: return "Stopwatch / Timer";
+            case K_LAPS: return "Laps";
             default: return "Settings";
         }
     }
@@ -66,6 +67,7 @@ final class Panels {
             case K_APPEARANCE: quick(c, col, a); break;
             case K_PF: pf(c, col, a); break;
             case K_SW: sw(c, col, a); break;
+            case K_LAPS: laps(c, col, a); break;
             default: global(c, col, a);
         }
     }
@@ -153,6 +155,30 @@ final class Panels {
         t.setTextSize(13);
         if (UI.dark) t.setTextColor(UI.cSub);
         col.addView(t);
+    }
+
+    // ------------------------------------------------------------------ stopwatch laps
+    private static void laps(Context c, LinearLayout col, final Actions a) {
+        final Context cc = c;
+        String l = Prefs.s(c, "sw_laps", "");
+        if (l.isEmpty()) {
+            TextView t = new TextView(c);
+            t.setText("No laps yet. Press the flag button while the stopwatch is running.");
+            t.setTextColor(UI.cSub);
+            t.setPadding(UI.dp(c, 6), UI.dp(c, 12), 0, 0);
+            col.addView(t);
+            return;
+        }
+        try {
+            String[] p = l.split(",");
+            for (int i = p.length - 1; i >= 0; i--) {   // newest first
+                long tot = Long.parseLong(p[i]), prev = i > 0 ? Long.parseLong(p[i - 1]) : 0;
+                col.addView(UI.row(c, "Lap " + (i + 1) + "     +" + Timers.fmt(tot - prev), "Total " + Timers.fmt(tot)));
+            }
+        } catch (Exception ignored) { }
+        col.addView(UI.button(c, "Clear laps", new View.OnClickListener() {
+            public void onClick(View v) { Prefs.put(cc, "sw_laps", ""); a.rebuild(); }
+        }));
     }
 
     // ------------------------------------------------------------------ global

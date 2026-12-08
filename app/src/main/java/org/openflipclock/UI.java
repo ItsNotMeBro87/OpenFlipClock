@@ -14,7 +14,7 @@ import android.widget.*;
  * the clock's accent colour; the old full-screen activities keep the plain light style.
  */
 final class UI {
-    static final String VERSION = "v0.3.1 Beta";
+    static final String VERSION = "v0.3.1 Beta 2";
 
     interface IntCb { void run(int v); }
 

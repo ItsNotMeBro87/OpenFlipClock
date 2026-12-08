@@ -44,3 +44,8 @@ rounded modern style, page transitions, stopwatch and timer, wallpaper library s
 Appearance sheet with Dark / Light / Custom swatches, Favorites (starred, kept) and Recent (last 20) wallpapers;
 color picker and the Wallhaven / Pexels / Bing browsers now open inside the app (sheet pages with a back button);
 timer pages: tiles truly centered, side toggle exactly mid-screen, icon buttons instead of text.
+
+## v0.3.1 Beta 2 (patch)
+Equal-size icon buttons, timer pages swipe back to the clock from any area (only vertical slide sets the time),
+swipe down closes the settings sheets, Laps list for the stopwatch, new icons (gear for global settings,
+sliders for page settings), global settings icon only on the clock page.

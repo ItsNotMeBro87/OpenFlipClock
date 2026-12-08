@@ -16,6 +16,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -73,6 +75,43 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         setContentView(root);
     }
 
+    /** Bottom sheet container: dragging it down (from its header, or from the content when scrolled to the top) dismisses it. */
+    private static final class SheetLayout extends LinearLayout {
+        interface Cb { boolean atTop(float y); void close(); }
+        Cb cb;
+        private float sx, sy, localY;
+        private boolean drag;
+        private final int slop;
+
+        SheetLayout(Context c) { super(c); slop = ViewConfiguration.get(c).getScaledTouchSlop(); }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: sx = e.getRawX(); sy = e.getRawY(); localY = e.getY(); drag = false; break;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = e.getRawY() - sy, dx = e.getRawX() - sx;
+                    if (!drag && cb != null && dy > slop * 2 && dy > Math.abs(dx) * 1.5f && cb.atTop(localY)) drag = true;
+                    break;
+                }
+                default: break;
+            }
+            return drag;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (!drag) return true;
+            float dy = Math.max(0f, e.getRawY() - sy);
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_MOVE) setTranslationY(dy);
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                drag = false;
+                if (a == MotionEvent.ACTION_UP && dy > 110 * getResources().getDisplayMetrics().density && cb != null) cb.close();
+                else animate().translationY(0).setDuration(180);
+            }
+            return true;
+        }
+    }
+
     private static final class BackButton extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         BackButton(Context c) { super(c); }
@@ -95,12 +134,13 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     }
 
     private void buildPanel() {
-        panel = new LinearLayout(this);
+        final SheetLayout sl = new SheetLayout(this);
+        panel = sl;
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setVisibility(View.GONE);
         panel.setClickable(true);   // taps on the sheet must not reach the clock behind it
 
-        LinearLayout header = new LinearLayout(this);
+        final LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 16), UI.dp(this, 6));
         BackButton back = new BackButton(this);
@@ -113,6 +153,15 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         title.setPadding(UI.dp(this, 14), 0, 0, 0);
         header.addView(title);
         panel.addView(header);
+        sl.cb = new SheetLayout.Cb() {   // swipe down on the sheet closes it (when its content is scrolled to the top)
+            public boolean atTop(float y) {
+                if (y < header.getHeight()) return true;
+                if (stack.isEmpty()) return false;
+                Page p = stack.get(stack.size() - 1);
+                return p.view == null && scroll.getScrollY() == 0;
+            }
+            public void close() { closeSheet(); }
+        };
 
         scroll = new ScrollView(this);
         col = new LinearLayout(this);
