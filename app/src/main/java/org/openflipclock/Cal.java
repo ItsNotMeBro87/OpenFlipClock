@@ -32,6 +32,9 @@ final class Cal {
         {"Sweden", "sweden"}, {"Norway", "norway"}, {"Denmark", "denmark"}, {"Finland", "finland"}, {"Portugal", "portugal"},
         {"Turkey", "turkey"}, {"Saudi Arabia", "saudi-arabia"}, {"United Arab Emirates", "united-arab-emirates"}, {"Egypt", "egypt"},
         {"South Africa", "south-africa"}, {"Nigeria", "nigeria"}, {"Kenya", "kenya"}};
+    static {
+        Arrays.sort(COUNTRIES, new Comparator<String[]>() { public int compare(String[] a, String[] b) { return a[0].compareToIgnoreCase(b[0]); } });
+    }
     private static final long STALE = 7L * 24 * 3600 * 1000;
     private static final Map<Integer, List<Raw>> cache = new HashMap<Integer, List<Raw>>();
     private static final Map<Integer, Long> stamp = new HashMap<Integer, Long>();

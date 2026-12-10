@@ -36,7 +36,7 @@ public class FlipClockView extends View {
     public long rev = -1;
     public boolean dream;   // screensaver: always the plain clock, no touch
 
-    private static final int FLIP_MS = 420, TRANS_MS = 300, BAR_MS = 240, HOLD_MS = 380;
+    private static final int FLIP_MS = 420, TRANS_MS = 380, BAR_MS = 240, HOLD_MS = 380;
     private static final int B_PRESET = 1, B_START = 2, B_SKIP = 3, B_STOP = 4, B_FLOW = 5, B_FEND = 6,
             B_SWGO = 7, B_LAP = 8, B_SWRST = 9, B_TGO = 10, B_TRST = 11, B_LAPS = 12, B_ASAVE = 13, B_ALABEL = 14, B_ASOUND = 15, B_ADEL = 16, B_ACANCEL = 17;
     private static final int A_SET_CLOCK = 1, A_ALARM = 2, A_APPEAR = 3, A_GLOBAL = 4, A_SET_PF = 5, A_SET_SW = 6, A_SET_CAL = 7, A_TODAY = 8;
@@ -55,7 +55,7 @@ public class FlipClockView extends View {
     private Alarms.Alarm editAlarm;   // alarm being edited right on the clock tiles (mode M_ALARM)
     private boolean editNew;
     // calendar page (swipe down from the clock)
-    private int calY, calM, calSel, calOffset, calDays, calWeek;
+    private int calY, calM, calSel, calOffset, calDays, calWeek, calSide;
     private List<Cal.Ev> calEv = new ArrayList<Cal.Ev>();
     private final int[] calCount = new int[32], calColor = new int[32];
     private final RectF calPrev = new RectF(), calNext = new RectF(), calList = new RectF();
@@ -66,8 +66,10 @@ public class FlipClockView extends View {
     private int transStyle, transForceStyle = -1, glowEdge;
     private boolean transVertical, glowFired;
     private long glowStart;
-    private Runnable pendingRun;
-    private final Camera cam = new Camera();
+    private Bitmap snap;   // picture of the page we are leaving, so both pages can move together
+    private int transStyleNow;
+    private final Paint snapP = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final RectF snapDst = new RectF();
     private final Matrix mtx = new Matrix();
     private final Paint glowP = new Paint();
     private float fontScale = 1f;
@@ -84,7 +86,7 @@ public class FlipClockView extends View {
 
     // page transition
     private long transStart = 0;
-    private int transDir, pendingMode = -1;
+    private int transDir;
     // icon bar
     private boolean barVisible;
     private long barAnimStart = 0;
@@ -118,12 +120,6 @@ public class FlipClockView extends View {
 
     private final Runnable tickR = new Runnable() { public void run() { tick(); } };
     private final Runnable hideBarR = new Runnable() { public void run() { showBar(false); } };
-    private final Runnable switchR = new Runnable() {
-        public void run() {
-            if (pendingRun != null) { Runnable r = pendingRun; pendingRun = null; r.run(); }
-            else if (pendingMode >= 0) { int m = pendingMode; pendingMode = -1; setMode(m); }
-        }
-    };
     private final Runnable invalR = new Runnable() { public void run() { invalidate(); } };
     private final Runnable holdR = new Runnable() {
         public void run() {
@@ -219,6 +215,7 @@ public class FlipClockView extends View {
         fontScale = Math.max(0.5f, Math.min(1.3f, Prefs.i(c, "font_size", 100) / 100f));
         transStyle = Prefs.i(c, "trans_style", 0);
         calWeek = Prefs.i(c, "cal_week", 0);
+        calSide = Prefs.i(c, "cal_side", 0);
         calTp.setTypeface(hudP.getTypeface());
         try { fmtDate = new SimpleDateFormat(Prefs.s(c, "datefmt", "yyyy/MM/dd"), Locale.getDefault()); }
         catch (IllegalArgumentException e) { fmtDate = new SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()); }
@@ -283,8 +280,7 @@ public class FlipClockView extends View {
         barVisible = false;
         barAnimStart = 0;
         transStart = 0;
-        if (pendingMode >= 0) { int m = pendingMode; pendingMode = -1; mode = m; if (m != M_CAL && m != M_ALARM) Prefs.put(getContext(), "mode", m); }
-        if (pendingRun != null) { Runnable r = pendingRun; pendingRun = null; r.run(); }
+        if (snap != null) { snap.recycle(); snap = null; }
         if (batRegistered) {
             try { getContext().unregisterReceiver(batR); } catch (Exception ignored) { }
             batRegistered = false;
@@ -315,32 +311,35 @@ public class FlipClockView extends View {
 
     private void animateMode(int target, int dir) { animateMode(target, dir, false); }
 
-    private void animateMode(int target, int dir, boolean vertical) {
+    private void animateMode(final int target, int dir, boolean vertical) {
         handler.removeCallbacks(hideBarR);
         showBar(false);
-        if (reduceAnim) { setMode(target); return; }
-        transStart = SystemClock.uptimeMillis();
-        transDir = dir;
-        transVertical = vertical;
-        transForceStyle = -1;
-        pendingRun = null;
-        pendingMode = target;
-        handler.removeCallbacks(switchR);
-        handler.postDelayed(switchR, (long) (TRANS_MS * 0.4f));
-        invalidate();
+        startTransition(new Runnable() { public void run() { setMode(target); } }, dir, vertical, -1);
     }
 
-    /** Runs a change (e.g. next month) in the middle of a short transition. style: 0 slide, 1 fade. */
-    private void animateRun(Runnable r, int dir, int style) {
-        if (reduceAnim) { r.run(); invalidate(); return; }
-        transStart = SystemClock.uptimeMillis();
+    /** Runs a change (e.g. next month) with a short transition. style: 0 slide, 1 fade. */
+    private void animateRun(Runnable r, int dir, int style) { startTransition(r, dir, false, style); }
+
+    /** Takes a small picture of the page we are leaving, makes the change right away, then moves both pages together. */
+    private void startTransition(Runnable change, int dir, boolean vertical, int style) {
+        int w = getWidth(), h = getHeight();
+        if (reduceAnim || w <= 0 || h <= 0) { change.run(); invalidate(); return; }
+        float sc = 0.5f;
+        int sw = Math.max(1, (int) (w * sc)), sh = Math.max(1, (int) (h * sc));
+        if (snap == null || snap.getWidth() != sw || snap.getHeight() != sh) {
+            if (snap != null) snap.recycle();
+            snap = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+        }
+        snap.eraseColor(0);
+        Canvas s = new Canvas(snap);
+        s.scale(sc, sc);
+        drawDigit = redDigits ? 0xFFFF6B6B : digitColor;
+        drawContent(s, 1f);
         transDir = dir;
-        transVertical = false;
-        transForceStyle = style;
-        pendingMode = -1;
-        pendingRun = r;
-        handler.removeCallbacks(switchR);
-        handler.postDelayed(switchR, (long) (TRANS_MS * 0.4f));
+        transVertical = vertical;
+        transStyleNow = style >= 0 ? style : (dir == 0 && !vertical ? 1 : transStyle);
+        change.run();
+        transStart = SystemClock.uptimeMillis();
         invalidate();
     }
 
@@ -425,8 +424,8 @@ public class FlipClockView extends View {
             else if (mode == M_STOP) ids = new int[]{B_SWGO, B_LAP, B_SWRST, B_LAPS};
             else ids = new int[]{B_TGO, B_TRST};
             float bh = 44 * dp, g = 10 * dp, iw = 60 * dp, presetW = 120 * dp;   // every icon button has exactly the same size
-            if (alarm) iw = Math.min(iw, (w - 2 * mg - (ids.length - 1) * g) / ids.length);
-            if (!land || btnPos == 0 || alarm) {   // buttons in a centred row at the bottom (always in portrait)
+            if (alarm && !land) iw = Math.min(iw, (w - 2 * mg - (ids.length - 1) * g) / ids.length);
+            if (!land || (btnPos == 0 && !alarm)) {   // buttons in a centred row at the bottom (always in portrait)
                 float by = h - 20 * dp - bh - inset * 0.5f, total = (ids.length - 1) * g;
                 for (int id : ids) total += id == B_PRESET ? presetW : iw;
                 float x = (w - total) / 2f;
@@ -439,8 +438,8 @@ public class FlipClockView extends View {
                     x += bw + g;
                 }
             } else {                      // landscape: buttons in a column on the left or right, centred in it
-                float colW = 170 * dp, baseLeft = leftRes;
-                boolean leftSide = btnPos == 1;
+                float colW = (alarm ? 84 : 170) * dp, baseLeft = leftRes;
+                boolean leftSide = btnPos == 1 && !alarm;
                 if (leftSide) leftRes = baseLeft + colW; else rightRes = colW;
                 float ccx = leftSide ? baseLeft + colW / 2f : w - colW / 2f - inset * 0.25f;
                 float totalH = ids.length * bh + (ids.length - 1) * g;
@@ -452,7 +451,11 @@ public class FlipClockView extends View {
                     y += bh + g;
                 }
             }
-            if (alarm) {   // weekday chips above the buttons
+            if (alarm && land) {   // landscape: weekday chips in a column on the left, buttons on the right, tiles in the middle
+                float cs = Math.min(34 * dp, (h - topRes - mg - 36 * dp) / 7f), tot = 7 * cs + 36 * dp, cx0 = 14 * dp + inset * 0.5f, cy0 = Math.max(topRes, (h - tot) / 2f);
+                for (int i = 0; i < 7; i++) chip[i].set(cx0, cy0 + i * (cs + 6 * dp), cx0 + cs, cy0 + i * (cs + 6 * dp) + cs);
+                leftRes = Math.max(leftRes, cx0 + cs + 10 * dp);
+            } else if (alarm) {   // portrait: weekday chips above the buttons
                 float cs = Math.min(36 * dp, (w - 2 * mg - 48 * dp) / 7f), tot = 7 * cs + 48 * dp, cx0 = (w - tot) / 2f, cy0 = btnTop - 14 * dp - cs;
                 for (int i = 0; i < 7; i++) chip[i].set(cx0 + i * (cs + 8 * dp), cy0, cx0 + i * (cs + 8 * dp) + cs, cy0 + cs);
                 botRes = Math.max(botRes, h - (cy0 - 12 * dp));
@@ -760,24 +763,31 @@ public class FlipClockView extends View {
             if (p >= 1f) { p = 1f; f1 = f2 = false; flipStart = 0; }
             else postInvalidateOnAnimation();
         }
-        // page transition (style chosen in Global Settings): old content leaves, new content arrives; the picture stays put
-        boolean tActive = false, tOut = true;
-        float tp = 0f;
-        if (transStart > 0) {
+        drawDigit = redDigits ? 0xFFFF6B6B : digitColor;
+        boolean inTrans = false;
+        if (transStart > 0 && snap != null) {
             float t = (SystemClock.uptimeMillis() - transStart) / (float) TRANS_MS;
-            if (t >= 1f) transStart = 0;
+            if (t >= 1f) { transStart = 0; snap.recycle(); snap = null; }
             else {
-                tActive = true;
-                if (t < 0.4f) { tOut = true; tp = t / 0.4f; } else { tOut = false; tp = 1f - (t - 0.4f) / 0.6f; }
+                inTrans = true;
+                drawTransition(c, w, h, t * t * (3f - 2f * t), p);   // smooth start and stop
                 postInvalidateOnAnimation();
             }
         }
-        drawDigit = redDigits ? 0xFFFF6B6B : digitColor;
-        float tal = tActive ? transAlpha(tp) : 1f;
-        int layer = tal < 0.99f ? c.saveLayerAlpha(0, 0, w, h, (int) (tal * 255)) : c.save();
-        if (tActive) transApply(c, w, h, tOut, tp);
+        if (!inTrans) drawContent(c, p);
 
-        if (mode == M_CAL) drawCalendar(c); else {
+        if (showBat && batPct >= 0) drawBattery(c);
+        if (mode == M_CLOCK && !bellText.isEmpty()) drawBell(c);
+        drawDots(c);
+        drawBar(c);
+        drawBrightness(c);
+        drawGlow(c);
+        drawCorners(c);
+    }
+
+    /** Everything that belongs to the current page (tiles, labels, buttons or the calendar). */
+    private void drawContent(Canvas c, float p) {
+        if (mode == M_CAL) { drawCalendar(c); return; }
         c.save();
         c.translate(shiftDx, shiftDy);
         drawTile(c, hr, t1Now, t1Old, f1 ? p : 1f);
@@ -809,26 +819,12 @@ public class FlipClockView extends View {
             }
         }
         c.restore();
-        if (mode != M_CLOCK) drawHud(c);
-        }
-        c.restoreToCount(layer);
-
-        if (showBat && batPct >= 0) drawBattery(c);
-        if (mode == M_CLOCK && !bellText.isEmpty()) drawBell(c);
-        drawDots(c);
-        drawBar(c);
-        drawBrightness(c);
-        drawGlow(c);
-        drawCorners(c);
+        drawHud(c);
     }
 
     private void drawHud(Canvas c) {
         float inset = cornerR * 0.29f, w = getWidth();
         boolean land = w > getHeight();
-        hudP.setColor(hudColor);
-        hudP.setTextSize(22 * dp);
-        hudP.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(smallTime, w - 14 * dp - inset, (showBat ? 58 : 40) * dp + inset * 0.3f, hudP);
         hudP.setColor(stateColor);
         hudP.setTextSize(16 * dp);
         hudP.setLetterSpacing(0.12f);
@@ -1304,56 +1300,103 @@ public class FlipClockView extends View {
     }
 
     // ------------------------------------------------------------ transitions + glow
-    private float transAlpha(float p) {
-        int st = transForceStyle >= 0 ? transForceStyle : (transDir == 0 && !transVertical ? 1 : transStyle);
-        return (st == 3 || st == 4 || st == 6) ? 1f : 1f - p;
+    private void drawSnap(Canvas c, float alpha) {
+        if (snap == null) return;
+        snapP.setAlpha((int) (Math.max(0f, Math.min(1f, alpha)) * 255));
+        snapDst.set(0, 0, getWidth(), getHeight());
+        c.drawBitmap(snap, null, snapDst, snapP);
     }
 
-    private void transApply(Canvas c, int w, int h, boolean out, float p) {
-        int st = transForceStyle >= 0 ? transForceStyle : (transDir == 0 && !transVertical ? 1 : transStyle);
-        float dirS = transDir == 0 ? 1 : transDir, sgn = out ? -1 : 1;
-        switch (st) {
-            case 0: {   // slide
-                float d = sgn * dirS * (transVertical ? h : w) * 0.2f * p * p;
-                if (transVertical) c.translate(0, d); else c.translate(d, 0);
+    private void drawLive(Canvas c, float p, float alpha) {
+        int layer = alpha < 0.99f ? c.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (Math.max(0f, alpha) * 255)) : c.save();
+        drawContent(c, p);
+        c.restoreToCount(layer);
+    }
+
+    /** Maps the screen rectangle onto the rotated face of a 3D box (perspective) so both pages can be drawn as real faces. */
+    private boolean quad(int w, int h, float theta, float zc, float hx) {
+        float dist = Math.max(w, h) * 2.6f, cx = w / 2f, cy = h / 2f;
+        float[] src = {0, 0, w, 0, w, h, 0, h}, dst = new float[8];
+        double th = Math.toRadians(theta), cs = Math.cos(th), sn = Math.sin(th);
+        for (int i = 0; i < 4; i++) {
+            float x = src[2 * i] - cx, y = src[2 * i + 1] - cy;
+            float u = transVertical ? y : x, v = transVertical ? x : y;
+            float ur = (float) (hx + (u - hx) * cs + zc * sn);
+            float z = (float) ((u - hx) * sn - zc * cs + zc);
+            float sc = dist / (dist + z);
+            dst[2 * i] = cx + (transVertical ? v * sc : ur * sc);
+            dst[2 * i + 1] = cy + (transVertical ? ur * sc : v * sc);
+        }
+        return mtx.setPolyToPoly(src, 0, dst, 0, 4);
+    }
+
+    /** Draws the old page (snapshot) and the new page together. e goes from 0 to 1. */
+    private void drawTransition(Canvas c, int w, int h, float e, float p) {
+        float dirS = transDir == 0 ? 1 : transDir, ax = transVertical ? h : w;
+        switch (transStyleNow) {
+            case 0: {   // slide: the two pages move together like a pushed strip
+                float d = dirS * ax;
+                c.save();
+                if (transVertical) c.translate(0, -d * e); else c.translate(-d * e, 0);
+                drawSnap(c, 1f);
+                c.restore();
+                c.save();
+                if (transVertical) c.translate(0, d * (1 - e)); else c.translate(d * (1 - e), 0);
+                drawContent(c, p);
+                c.restore();
                 break;
             }
-            case 2: {   // zoom
-                float sc = out ? 1f - 0.2f * p : 1f + 0.25f * p;
-                c.scale(sc, sc, w / 2f, h / 2f);
+            case 2: {   // zoom: old page grows and fades, new page grows into place
+                c.save();
+                float so = 1f + 0.25f * e;
+                c.scale(so, so, w / 2f, h / 2f);
+                drawSnap(c, 1f - e);
+                c.restore();
+                c.save();
+                float sn = 0.8f + 0.2f * e;
+                c.scale(sn, sn, w / 2f, h / 2f);
+                drawLive(c, p, e);
+                c.restore();
                 break;
             }
-            case 3:     // flip
-                rot3d(c, w / 2f, h / 2f, sgn * dirS * 90f * p);
+            case 3:     // flip: the page turns around like a card
+                if (e < 0.5f) { if (quad(w, h, -dirS * 180f * e, 0, 0)) { c.save(); c.concat(mtx); drawSnap(c, 1f); c.restore(); } }
+                else if (quad(w, h, dirS * 180f * (1 - e), 0, 0)) { c.save(); c.concat(mtx); drawContent(c, p); c.restore(); }
                 break;
-            case 4: {   // swivel like a door
-                float edge = out ? (dirS > 0 ? 0 : 1) : (dirS > 0 ? 1 : 0);
-                rot3d(c, transVertical ? w / 2f : edge * w, transVertical ? edge * h : h / 2f, sgn * dirS * 90f * p);
+            case 4: {   // swivel: the old page swings open like a door and the new page is behind it
+                c.save();
+                float sn = 0.94f + 0.06f * e;
+                c.scale(sn, sn, w / 2f, h / 2f);
+                drawContent(c, p);
+                c.restore();
+                if (quad(w, h, dirS * 90f * e, 0, -dirS * ax / 2f)) { c.save(); c.concat(mtx); drawSnap(c, 1f); c.restore(); }
                 break;
             }
             case 5: {   // rotate
-                c.rotate(sgn * dirS * 35f * p, w / 2f, h / 2f);
-                float sc = 1f - 0.25f * p;
-                c.scale(sc, sc, w / 2f, h / 2f);
+                c.save();
+                c.rotate(dirS * 30f * e, w / 2f, h / 2f);
+                float so = 1f - 0.25f * e;
+                c.scale(so, so, w / 2f, h / 2f);
+                drawSnap(c, 1f - e);
+                c.restore();
+                c.save();
+                c.rotate(-dirS * 30f * (1 - e), w / 2f, h / 2f);
+                float sn = 1f - 0.25f * (1 - e);
+                c.scale(sn, sn, w / 2f, h / 2f);
+                drawLive(c, p, e);
+                c.restore();
                 break;
             }
-            case 6: {   // cube
-                float edge = out ? (dirS > 0 ? 1 : 0) : (dirS > 0 ? 0 : 1);
-                rot3d(c, transVertical ? w / 2f : edge * w, transVertical ? edge * h : h / 2f, -sgn * dirS * 90f * p);
+            case 6: {   // cube: two faces of a turning box are visible at the same time
+                float th = -dirS * 90f * e;
+                if (quad(w, h, th, ax / 2f, 0)) { c.save(); c.concat(mtx); drawSnap(c, 1f); c.restore(); }
+                if (quad(w, h, th + dirS * 90f, ax / 2f, 0)) { c.save(); c.concat(mtx); drawContent(c, p); c.restore(); }
                 break;
             }
-            default: break;   // 1 = fade (alpha only)
+            default:    // fade: cross-fade
+                drawSnap(c, 1f - e);
+                drawLive(c, p, e);
         }
-    }
-
-    private void rot3d(Canvas c, float px, float py, float angle) {
-        cam.save();
-        if (transVertical) cam.rotateX(-angle); else cam.rotateY(angle);
-        cam.getMatrix(mtx);
-        cam.restore();
-        mtx.preTranslate(-px, -py);
-        mtx.postTranslate(px, py);
-        c.concat(mtx);
     }
 
     /** A soft glowing border on the screen edge: "there is no page beyond this one". edge: 1 left, 2 right, 3 top, 4 bottom. */
@@ -1442,8 +1485,15 @@ public class FlipClockView extends View {
         } else {
             float areaW = w * 0.56f - mg;
             cs = Math.min((areaW - 6 * gap) / 7f, (h - top - mg - (rows - 1) * gap) / rows);
-            gx0 = mg + inset + Math.max(0, (areaW - (7 * cs + 6 * gap)) / 2f);
-            lL = gx0 + 7 * cs + 6 * gap + 18 * dp; lR = w - mg - inset; lT = top - 24 * dp; lB = h - mg;
+            float gw = 7 * cs + 6 * gap;
+            if (calSide == 0) {   // grid on the left, date tile + events on the right
+                gx0 = mg + inset + Math.max(0, (areaW - gw) / 2f);
+                lL = gx0 + gw + 22 * dp; lR = w - mg - inset;
+            } else {              // grid on the right
+                gx0 = w - mg - inset - gw - Math.max(0, (areaW - gw) / 2f);
+                lL = mg + inset; lR = gx0 - 22 * dp;
+            }
+            lT = top - 24 * dp; lB = h - mg;
         }
         calCs = Math.max(cs, 10);
         for (int i = 0; i < 42; i++) {
@@ -1475,20 +1525,16 @@ public class FlipClockView extends View {
         hudP.setTextSize(22 * dp);
         String title = new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(new GregorianCalendar(calY, calM, 1).getTime());
         c.drawText(title, w / 2f, calPrev.centerY() - (hudP.ascent() + hudP.descent()) / 2f, hudP);
-        for (int k = 0; k < 2; k++) {   // previous / next month buttons
+        for (int k = 0; k < 2; k++) {   // previous / next month triangles
             RectF r = k == 0 ? calPrev : calNext;
             btnP.setStyle(Paint.Style.FILL);
-            btnP.setColor(tileColor);
-            c.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, btnP);
-            iconP.setColor(digitColor);
-            iconP.setStyle(Paint.Style.STROKE);
-            iconP.setStrokeWidth(2.2f * dp);
-            iconP.setStrokeCap(Paint.Cap.ROUND);
-            iconP.setStrokeJoin(Paint.Join.ROUND);
-            float dx = (k == 0 ? -1 : 1) * 4 * dp, cx = r.centerX(), cy = r.centerY();
+            btnP.setColor(hudColor);
+            float cx = r.centerX(), cy = r.centerY(), sz = 11 * dp;
             Path p = new Path();
-            p.moveTo(cx - dx, cy - 8 * dp); p.lineTo(cx + dx, cy); p.lineTo(cx - dx, cy + 8 * dp);
-            c.drawPath(p, iconP);
+            if (k == 0) { p.moveTo(cx + sz * 0.7f, cy - sz); p.lineTo(cx - sz * 0.8f, cy); p.lineTo(cx + sz * 0.7f, cy + sz); }
+            else { p.moveTo(cx - sz * 0.7f, cy - sz); p.lineTo(cx + sz * 0.8f, cy); p.lineTo(cx - sz * 0.7f, cy + sz); }
+            p.close();
+            c.drawPath(p, btnP);
         }
         String[] dn = {"S", "M", "T", "W", "T", "F", "S"};
         hudP.setTextSize(12 * dp);
@@ -1526,24 +1572,55 @@ public class FlipClockView extends View {
     }
 
     private void drawCalList(Canvas c) {
-        float x = calList.left, y = calList.top;
+        boolean land = getWidth() > getHeight();
         List<Cal.Ev> items = new ArrayList<Cal.Ev>();
-        String head;
-        if (calSel > 0) {
-            head = new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(new GregorianCalendar(calY, calM, calSel).getTime());
-            for (Cal.Ev e : calEv) if (e.d == calSel) items.add(e);
-        } else { head = "This month"; items = calEv; }
+        if (calSel > 0) { for (Cal.Ev e : calEv) if (e.d == calSel) items.add(e); } else items = calEv;
+        float x = calList.left, y = calList.top;
+        if (land) {   // landscape: big date tile (number + weekday), then the events
+            float th = Math.min(calList.height() * 0.5f, calList.width() * 0.95f), tw = Math.min(calList.width(), th * 1.2f);
+            RectF tile = new RectF(x, y, x + tw, y + th);
+            tileP.setColor(tileColor);
+            tileP.setAlpha((int) (Math.max(tileAlpha, 0.6f) * 255));
+            c.drawRoundRect(tile, th * 0.12f, th * 0.12f, tileP);
+            Calendar sel = new GregorianCalendar(calY, calM, Math.max(1, calSel));
+            String num = calSel > 0 ? String.valueOf(calSel) : new SimpleDateFormat("MMM", Locale.getDefault()).format(sel.getTime());
+            String sub = calSel > 0 ? new SimpleDateFormat("EEE", Locale.getDefault()).format(sel.getTime()) : String.valueOf(calY);
+            calTp.setTypeface(digit.getTypeface());
+            calTp.setTextAlign(Paint.Align.CENTER);
+            calTp.setTextSize(th * 0.52f * fontScale);
+            float nw = calTp.measureText(num);
+            if (nw > tw * 0.86f) calTp.setTextSize(calTp.getTextSize() * tw * 0.86f / nw);
+            calTp.setColor(digitColor);
+            c.drawText(num, tile.centerX(), tile.centerY() - (calTp.ascent() + calTp.descent()) / 2f - th * 0.07f, calTp);
+            calTp.setTextSize(th * 0.17f);
+            calTp.setColor((digitColor & 0x00FFFFFF) | 0xCC000000);
+            c.drawText(sub, tile.centerX(), tile.bottom - th * 0.09f, calTp);
+            calTp.setTextAlign(Paint.Align.LEFT);
+            calTp.setTypeface(hudP.getTypeface());
+            hudP.setTextAlign(Paint.Align.LEFT);
+            hudP.setTextSize(15 * dp);
+            hudP.setColor(hudColor);
+            c.drawText(calSel > 0 ? "Events" : "This month", x + 4 * dp, tile.bottom + 28 * dp, hudP);
+            drawEvents(c, items, x, tile.bottom + 38 * dp, calList.width(), calList.bottom, calSel == 0);
+            return;
+        }
+        String head = calSel > 0 ? new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(new GregorianCalendar(calY, calM, calSel).getTime()) : "This month";
         hudP.setTextAlign(Paint.Align.LEFT);
         hudP.setTextSize(15 * dp);
         hudP.setColor(hudColor);
         c.drawText(head, x, y + 14 * dp, hudP);
-        float lineH = 24 * dp, ly = y + 26 * dp;
-        int max = Math.max(1, (int) ((calList.bottom - ly) / lineH));
+        drawEvents(c, items, x, y + 26 * dp, calList.width(), calList.bottom, calSel == 0);
+    }
+
+    private void drawEvents(Canvas c, List<Cal.Ev> items, float x, float ly, float width, float bottom, boolean withDay) {
+        float lineH = 24 * dp;
+        int max = Math.max(1, (int) ((bottom - ly) / lineH));
         calTp.setTextSize(14 * dp);
         if (items.isEmpty()) {
+            hudP.setTextAlign(Paint.Align.LEFT);
             hudP.setTextSize(13 * dp);
             hudP.setColor((hudColor & 0x00FFFFFF) | 0x99000000);
-            c.drawText(calSel > 0 ? "Nothing on this day" : (Cal.load(getContext()).isEmpty() ? "Add a calendar in the page settings (icon below)" : "No holidays this month"), x, ly + 16 * dp, hudP);
+            c.drawText(calSel > 0 ? "Nothing on this day" : (Cal.load(getContext()).isEmpty() ? "Add a calendar in the page settings (icon below)" : "No holidays this month"), x + 4 * dp, ly + 16 * dp, hudP);
             return;
         }
         int n = items.size(), show = Math.min(n, max);
@@ -1553,14 +1630,14 @@ public class FlipClockView extends View {
             float by = ly + i * lineH;
             btnP.setStyle(Paint.Style.FILL);
             btnP.setColor(e.color);
-            c.drawCircle(x + 5 * dp, by + 11 * dp, 4 * dp, btnP);
+            c.drawCircle(x + 8 * dp, by + 11 * dp, 4 * dp, btnP);
             calTp.setColor(hudColor);
-            String txt = (calSel > 0 ? "" : e.d + "   ") + e.title;
-            c.drawText(TextUtils.ellipsize(txt, calTp, calList.width() - 18 * dp, TextUtils.TruncateAt.END).toString(), x + 16 * dp, by + 16 * dp, calTp);
+            String txt = (withDay ? e.d + "   " : "") + e.title;
+            c.drawText(TextUtils.ellipsize(txt, calTp, width - 24 * dp, TextUtils.TruncateAt.END).toString(), x + 20 * dp, by + 16 * dp, calTp);
         }
         if (n > show) {
             calTp.setColor((hudColor & 0x00FFFFFF) | 0x99000000);
-            c.drawText("+" + (n - show) + " more", x + 16 * dp, ly + show * lineH + 16 * dp, calTp);
+            c.drawText("+" + (n - show) + " more", x + 20 * dp, ly + show * lineH + 16 * dp, calTp);
         }
     }
 

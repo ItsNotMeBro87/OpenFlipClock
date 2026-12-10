@@ -59,3 +59,10 @@ with flip tiles in your colors. About moved into Global Settings. Old separate A
 Calendar page (swipe down on the clock; ICS feeds such as public holidays; settings via the icon bar), end-of-page glow,
 page transition styles (slide, fade, zoom, flip, swivel, rotate, cube), clock fonts / weight / size, and a more reliable
 swipe-down-to-close for the settings sheets.
+
+## v0.3.4 Beta changes
+Calendar (landscape): grid on the left or right with a big date tile + events; alphabetical country list; two-page transitions
+(real cube / door / flip with the old page shown while the new one arrives); toggle switches instead of check boxes;
+quick appearance as one block of thumbnails (starred, Dark, Light, Custom, recent); unstarred wallpapers become the most recent;
+alarm editor re-arranged in landscape (days on the left, buttons on the right); small clock removed from timer pages;
+Global Settings order: Appearance, Style, Display, General; battery setting moved to Global.

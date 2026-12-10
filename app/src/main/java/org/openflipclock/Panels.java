@@ -134,7 +134,6 @@ final class Panels {
         }
         col.addView(UI.label(c, "Size", true));
         col.addView(UI.sliderRow(c, "Flip clock size (pinch the clock to change it too)", "size_clock", 130, 100, "%"));
-        col.addView(UI.check(c, "Show battery percentage", "bat", false));
     }
 
     // ------------------------------------------------------------------ Pomodoro / Flowmodoro
@@ -192,9 +191,16 @@ final class Panels {
         col.addView(UI.label(c, "Appearance", true));
         appearance(c, col, a);
 
+        col.addView(UI.label(c, "Style", true));
+        col.addView(UI.choiceRow(c, "Page transition", new String[]{"Slide", "Fade", "Zoom", "Flip", "Swivel (door)", "Rotate", "Cube"}, "trans_style", 0, null));
+        col.addView(UI.choiceRow(c, "Clock font", Fonts.NAMES, "font_family", 0, null));
+        col.addView(UI.choiceRow(c, "Font weight (thin to thick)", Fonts.WEIGHTS, "font_weight", 4, null));
+        col.addView(UI.sliderRow(c, "Font size", "font_size", 130, 100, "%"));
+
         col.addView(UI.label(c, "Display", true));
         col.addView(UI.choiceRow(c, "Orientation", new String[]{"Automatic", "Landscape", "Portrait"}, "orient", 0, null));
         col.addView(UI.check(c, "Keep screen on", "keepon", true));
+        col.addView(UI.check(c, "Show battery percentage", "bat", false));
         col.addView(UI.check(c, "Fullscreen", "fullscreen", true));
         col.addView(UI.check(c, "Pixel shift (protects AMOLED from burn-in)", "shift", true));
         col.addView(UI.sliderRow(c, "Display corner radius", "disp_radius", 60, 0, " dp"));
@@ -206,12 +212,6 @@ final class Panels {
             col.addView(UI.sliderRow(c, "Dimmed brightness", "dim_level", 50, 10, "%"));
         }
         col.addView(UI.button(c, "Set up screensaver…", new View.OnClickListener() { public void onClick(View v) { a.screensaver(); } }));
-
-        col.addView(UI.label(c, "Style", true));
-        col.addView(UI.choiceRow(c, "Page transition", new String[]{"Slide", "Fade", "Zoom", "Flip", "Swivel (door)", "Rotate", "Cube"}, "trans_style", 0, null));
-        col.addView(UI.choiceRow(c, "Clock font", Fonts.NAMES, "font_family", 0, null));
-        col.addView(UI.choiceRow(c, "Font weight (thin to thick)", Fonts.WEIGHTS, "font_weight", 4, null));
-        col.addView(UI.sliderRow(c, "Font size", "font_size", 130, 100, "%"));
 
         col.addView(UI.label(c, "General", true));
         col.addView(UI.check(c, "Reduce animations", "reduce_anim", false));
@@ -241,48 +241,7 @@ final class Panels {
         col.addView(ver);
     }
 
-    // ------------------------------------------------------------------ quick appearance sheet
-    private static final class Dot extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int fill; private final boolean sel, rainbow; private final int accent;
-        Dot(Context c, int fill, boolean sel, boolean rainbow) { super(c); this.fill = fill; this.sel = sel; this.rainbow = rainbow; accent = UI.cAccent; }
-        @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density, ring = Math.min(w, h) / 2f - 2 * d;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(fill);
-            c.drawCircle(w / 2f, h / 2f, ring - 5 * d, p);
-            if (rainbow) {   // small rainbow arc marks the "custom colour" swatch
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(4 * d);
-                p.setShader(new android.graphics.SweepGradient(w / 2f, h / 2f, new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000}, null));
-                c.drawCircle(w / 2f, h / 2f, ring - 11 * d, p);
-                p.setShader(null);
-            }
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(3 * d);
-            p.setColor(sel ? accent : 0x55FFFFFF);
-            c.drawCircle(w / 2f, h / 2f, ring, p);
-        }
-    }
-
-    private static View swatch(final Context c, int fill, boolean rainbow, String label, boolean sel, View.OnClickListener l) {
-        LinearLayout v = new LinearLayout(c);
-        v.setOrientation(LinearLayout.VERTICAL);
-        v.setGravity(Gravity.CENTER_HORIZONTAL);
-        v.addView(new Dot(c, fill, sel, rainbow), new LinearLayout.LayoutParams(UI.dp(c, 60), UI.dp(c, 60)));
-        TextView t = new TextView(c);
-        t.setText(label);
-        t.setTextSize(12);
-        t.setTextColor(sel ? UI.cText : UI.cSub);
-        t.setPadding(0, UI.dp(c, 2), 0, 0);
-        v.addView(t);
-        v.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = UI.dp(c, 18);
-        v.setLayoutParams(lp);
-        return v;
-    }
-
+    // ------------------------------------------------------------------ quick appearance sheet (one block of thumbnails)
     /** Small thumbnails are decoded off the UI thread and cached. */
     private static final class Thumbs {
         static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(4 * 1024 * 1024) {
@@ -307,17 +266,62 @@ final class Panels {
         }
     }
 
-    private static View cell(final Context c, final Library.Entry e, final Actions a) {
+    /** Cell with a ring around it when it is the current background. */
+    private static FrameLayout frame(Context c, int w, int h, boolean sel) {
         FrameLayout f = new FrameLayout(c);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(UI.dp(c, 92), UI.dp(c, 128));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
         lp.rightMargin = UI.dp(c, 8);
+        lp.bottomMargin = UI.dp(c, 8);
         f.setLayoutParams(lp);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(UI.dp(c, 18));
+        ring.setColor(0);
+        if (sel) ring.setStroke(UI.dp(c, 3), UI.cAccent);
+        f.setBackground(ring);
+        int pd = UI.dp(c, 3);
+        f.setPadding(pd, pd, pd, pd);
+        return f;
+    }
+
+    private static View solidCell(Context c, int w, int h, int color, String label, boolean sel, boolean rainbow, View.OnClickListener l) {
+        FrameLayout f = frame(c, w, h, sel);
+        View v = new View(c);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(UI.dp(c, 15));
+        g.setStroke(UI.dp(c, 1), 0x33FFFFFF);
+        v.setBackground(g);
+        f.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (rainbow) {   // small colour wheel badge: "tap to pick a colour"
+            View badge = new View(c);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setGradientType(GradientDrawable.SWEEP_GRADIENT);
+            bg.setColors(new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000});
+            badge.setBackground(bg);
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(UI.dp(c, 22), UI.dp(c, 22), Gravity.TOP | Gravity.END);
+            bl.setMargins(0, UI.dp(c, 8), UI.dp(c, 8), 0);
+            f.addView(badge, bl);
+        }
+        TextView t = new TextView(c);
+        t.setText(label);
+        t.setTextSize(12);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(ColorUtil.lum(0xFF000000 | color) > 0.45 ? 0xFF1A1A1A : 0xFFFFFFFF);
+        t.setPadding(0, 0, 0, UI.dp(c, 10));
+        f.addView(t, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        f.setOnClickListener(l);
+        return f;
+    }
+
+    private static View wallCell(final Context c, int w, int h, final Library.Entry e, boolean sel, final Actions a) {
+        FrameLayout f = frame(c, w, h, sel);
         ImageView iv = new ImageView(c);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundColor(0x22FFFFFF);
         iv.setClipToOutline(true);
         iv.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), UI.dp(c, 16)); }
+            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), UI.dp(c, 15)); }
         });
         Thumbs.load(Library.thumb(c, e.id), iv);
         iv.setOnClickListener(new View.OnClickListener() {   // tap = use this wallpaper now
@@ -349,52 +353,43 @@ final class Panels {
             public void onClick(View v) { Library.setStar(c, e.id, !e.star); a.rebuild(); }
         });
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(UI.dp(c, 32), UI.dp(c, 32), Gravity.TOP | Gravity.END);
-        sp.setMargins(0, UI.dp(c, 4), UI.dp(c, 4), 0);
+        sp.setMargins(0, UI.dp(c, 6), UI.dp(c, 6), 0);
         f.addView(star, sp);
         return f;
     }
 
-    private static View strip(Context c, List<Library.Entry> l, Actions a, String empty) {
-        if (l.isEmpty()) {
-            TextView t = new TextView(c);
-            t.setText(empty);
-            t.setTextSize(13);
-            t.setTextColor(UI.cSub);
-            t.setPadding(UI.dp(c, 6), 0, 0, UI.dp(c, 6));
-            return t;
-        }
-        HorizontalScrollView hs = new HorizontalScrollView(c);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(c);
-        for (Library.Entry e : l) row.addView(cell(c, e, a));
-        hs.addView(row);
-        return hs;
-    }
-
+    /** Order, left to right and top to bottom: starred wallpapers, Dark, Light, Custom colour, then recent wallpapers. */
     private static void quick(final Context c, LinearLayout col, final Actions a) {
         final int look = Prefs.i(c, "look", 0);
-        col.addView(UI.label(c, "Background", true));
-        LinearLayout sw = new LinearLayout(c);
-        sw.setPadding(UI.dp(c, 6), 0, 0, UI.dp(c, 4));
-        int custom = Prefs.i(c, "col_bg", 0);
-        sw.addView(swatch(c, 0xFF000000, false, "Dark", look == Prefs.A_DARK, setLook(c, a, Prefs.A_DARK)));
-        sw.addView(swatch(c, 0xFFE6E6E6, false, "Light", look == Prefs.A_LIGHT, setLook(c, a, Prefs.A_LIGHT)));
-        sw.addView(swatch(c, custom != 0 ? custom : 0xFF1E2430, true, "Custom", look == Prefs.A_CUSTOM, setLook(c, a, Prefs.A_CUSTOM)));
-        col.addView(sw);
-        if (look == Prefs.A_CUSTOM) col.addView(UI.colorRow(c, "Background color", "col_bg", a));
+        String cur = Prefs.s(c, "lib_cur", "");
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int avail = Math.min(UI.dp(c, 560), dm.widthPixels) - UI.dp(c, 32);
+        int cols = Math.max(3, avail / UI.dp(c, 104)), cw = (avail - cols * UI.dp(c, 8)) / cols, ch = (int) (cw * 1.35f);
 
-        List<Library.Entry> all = Library.load(c), fav = new ArrayList<Library.Entry>(), rec = new ArrayList<Library.Entry>();
+        List<Library.Entry> all = Library.load(c);
         Collections.sort(all, new Comparator<Library.Entry>() { public int compare(Library.Entry x, Library.Entry y) { return Long.compare(y.ts, x.ts); } });
-        for (Library.Entry e : all) (e.star ? fav : rec).add(e);
-        col.addView(UI.label(c, "Favorites", true));
-        col.addView(strip(c, fav, a, "Tap the star on a recent wallpaper to keep it here. Favorites are never deleted automatically."));
-        col.addView(UI.label(c, "Recent (last " + Library.MAX_RECENT + ")", true));
-        col.addView(strip(c, rec, a, "Wallpapers you pick from Wallhaven, Pexels, Bing daily or your phone show up here."));
+        List<View> cells = new ArrayList<View>();
+        for (Library.Entry e : all) if (e.star) cells.add(wallCell(c, cw, ch, e, look >= Prefs.A_WALLHAVEN && e.id.equals(cur), a));
+        cells.add(solidCell(c, cw, ch, 0xFF000000, "Dark", look == Prefs.A_DARK, false, setLook(c, a, Prefs.A_DARK)));
+        cells.add(solidCell(c, cw, ch, 0xFFE6E6E6, "Light", look == Prefs.A_LIGHT, false, setLook(c, a, Prefs.A_LIGHT)));
+        int custom = Prefs.i(c, "col_bg", 0);
+        final View picker = UI.colorRow(c, "Background color", "col_bg", a);   // tapping the custom cell opens the colour page
+        cells.add(solidCell(c, cw, ch, custom != 0 ? custom : 0xFF1E2430, "Custom", look == Prefs.A_CUSTOM, true, new View.OnClickListener() {
+            public void onClick(View v) { Prefs.put(c, "look", Prefs.A_CUSTOM); UI.changed(); picker.performClick(); }
+        }));
+        for (Library.Entry e : all) if (!e.star) cells.add(wallCell(c, cw, ch, e, look >= Prefs.A_WALLHAVEN && e.id.equals(cur), a));
+
+        col.addView(UI.label(c, "Background", true));
+        LinearLayout row = null;
+        for (int i = 0; i < cells.size(); i++) {
+            if (i % cols == 0) { row = new LinearLayout(c); col.addView(row); }
+            row.addView(cells.get(i));
+        }
         TextView st = new TextView(c);
-        st.setText(String.format("Library uses %.1f MB. Tap a picture to use it, long-press to remove it.", Library.bytes(c) / 1048576f));
+        st.setText(String.format("Tap to use. Tap the star to keep a wallpaper (it moves to the front); an unstarred one goes back to the most recent. Long-press to remove. Library: %.1f MB.", Library.bytes(c) / 1048576f));
         st.setTextSize(12);
         st.setTextColor(UI.cSub);
-        st.setPadding(UI.dp(c, 6), UI.dp(c, 12), 0, UI.dp(c, 8));
+        st.setPadding(UI.dp(c, 6), UI.dp(c, 8), 0, UI.dp(c, 8));
         col.addView(st);
         col.addView(UI.button(c, "Wallpaper sources and more…", new View.OnClickListener() {
             public void onClick(View v) { a.switchSheet(K_GLOBAL); }
@@ -440,9 +435,8 @@ final class Panels {
         left.addView(info);
         left.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { a.editAlarm(al, false); } });
         row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        android.widget.CheckBox on = new android.widget.CheckBox(c);
+        android.widget.Switch on = UI.toggle(c);
         on.setChecked(al.on);
-        on.setButtonTintList(android.content.res.ColorStateList.valueOf(UI.cAccent));
         on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton b, boolean isOn) {
                 al.on = isOn;
@@ -530,6 +524,7 @@ final class Panels {
         };
         col.addView(UI.label(c, "Display", true));
         col.addView(UI.choiceRow(c, "Week starts on", new String[]{"Sunday", "Monday"}, "cal_week", 0, null));
+        col.addView(UI.choiceRow(c, "Landscape: calendar position", new String[]{"Calendar on the left", "Calendar on the right"}, "cal_side", 0, null));
         col.addView(UI.label(c, "Calendars (ICS)", true));
         List<Cal.Src> l = Cal.load(c);
         if (l.isEmpty()) {
@@ -589,9 +584,8 @@ final class Panels {
             }
         });
         row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        android.widget.CheckBox on = new android.widget.CheckBox(c);
+        android.widget.Switch on = UI.toggle(c);
         on.setChecked(s.on);
-        on.setButtonTintList(android.content.res.ColorStateList.valueOf(UI.cAccent));
         on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton b, boolean isOn) { s.on = isOn; Cal.update(c, s); done.run(); }
         });

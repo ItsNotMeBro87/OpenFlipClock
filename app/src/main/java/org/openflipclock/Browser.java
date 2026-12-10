@@ -280,7 +280,7 @@ final class Browser extends LinearLayout {
         l.addView(UI.label(ctx, "Purity", true));
         l.addView(UI.check(ctx, "SFW", "wh_sfw", true));
         l.addView(UI.check(ctx, "Sketchy", "wh_sky", false));
-        CheckBox ns = UI.check(ctx, "NSFW (needs API key)", "wh_nsfw", false);
+        CompoundButton ns = UI.check(ctx, "NSFW (needs API key)", "wh_nsfw", false);
         ns.setOnCheckedChangeListener((b, on) -> {
             Prefs.put(ctx, "wh_nsfw", on);
             if (on && Prefs.s(ctx, "wh_key", "").trim().isEmpty()) keyDialog();
@@ -298,7 +298,7 @@ final class Browser extends LinearLayout {
         l.setOrientation(VERTICAL);
         int p = UI.dp(ctx, 16);
         l.setPadding(p, p, p, p);
-        final CheckBox on = new CheckBox(ctx);
+        final Switch on = UI.toggle(ctx);
         on.setText("Change wallpaper automatically");
         on.setChecked(Prefs.b(ctx, "wh_auto", false));
         l.addView(on);
@@ -320,7 +320,7 @@ final class Browser extends LinearLayout {
         r.addView(num, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         r.addView(unit);
         l.addView(r);
-        final CheckBox wifi = new CheckBox(ctx);
+        final Switch wifi = UI.toggle(ctx);
         wifi.setText("Only on unmetered network (Wi-Fi)");
         wifi.setChecked(Prefs.b(ctx, "wh_wifi", true));
         l.addView(wifi);

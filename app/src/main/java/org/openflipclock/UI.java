@@ -14,7 +14,7 @@ import android.widget.*;
  * the clock's accent colour; the old full-screen activities keep the plain light style.
  */
 final class UI {
-    static final String VERSION = "v0.3.3 Beta";
+    static final String VERSION = "v0.3.4 Beta";
 
     interface IntCb { void run(int v); }
 
@@ -63,16 +63,25 @@ final class UI {
         return tv;
     }
 
-    static CheckBox check(Context c, String t, String k, boolean d) { return check(c, t, k, d, null); }
+    /** A modern on/off switch tinted with the accent colour. */
+    static Switch toggle(Context c) {
+        Switch sw = new Switch(c);
+        int on = dark ? cAccent : 0xFF00796B;
+        int[][] st = {{android.R.attr.state_checked}, {}};
+        sw.setThumbTintList(new ColorStateList(st, new int[]{on, dark ? 0xFFB0B5BA : 0xFFECECEC}));
+        sw.setTrackTintList(new ColorStateList(st, new int[]{(on & 0x00FFFFFF) | 0x77000000, dark ? 0x44FFFFFF : 0x55000000}));
+        return sw;
+    }
 
-    static CheckBox check(final Context c, String t, final String k, boolean d, final Runnable after) {
-        CheckBox cb = new CheckBox(c);
+    static CompoundButton check(Context c, String t, String k, boolean d) { return check(c, t, k, d, null); }
+
+    static CompoundButton check(final Context c, String t, final String k, boolean d, final Runnable after) {
+        Switch cb = toggle(c);
         cb.setText(t);
         cb.setChecked(Prefs.b(c, k, d));
         if (dark) {
             cb.setTextColor(cText);
-            cb.setButtonTintList(ColorStateList.valueOf(cAccent));
-            cb.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+            cb.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
             card(c, cb);
         }
         cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {

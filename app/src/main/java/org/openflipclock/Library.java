@@ -62,6 +62,7 @@ final class Library {
             if (!src.exists()) return;
             byte[] d = Img.readAll(new FileInputStream(src));
             String id = md5(d);
+            Prefs.put(c, "lib_cur", id);
             List<Entry> l = load(c);
             Entry e = null;
             for (Entry x : l) if (x.id.equals(id)) e = x;
@@ -96,7 +97,7 @@ final class Library {
 
     static void setStar(Context c, String id, boolean star) {
         List<Entry> l = load(c);
-        for (Entry e : l) if (e.id.equals(id)) e.star = star;
+        for (Entry e : l) if (e.id.equals(id)) { e.star = star; if (!star) e.ts = System.currentTimeMillis(); }   // unstarred = most recent, so it is not deleted by accident
         trim(c, l);
         save(c, l);
     }
@@ -110,6 +111,7 @@ final class Library {
 
     /** Makes a library picture the current background. */
     static void apply(Context c, String id) throws IOException {
+        Prefs.put(c, "lib_cur", id);
         write(new File(c.getFilesDir(), "bg_lib.jpg"), Img.readAll(new FileInputStream(full(c, id))));
         Prefs.put(c, "look", Prefs.A_LIB);
     }
