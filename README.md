@@ -66,3 +66,11 @@ Calendar (landscape): grid on the left or right with a big date tile + events; a
 quick appearance as one block of thumbnails (starred, Dark, Light, Custom, recent); unstarred wallpapers become the most recent;
 alarm editor re-arranged in landscape (days on the left, buttons on the right); small clock removed from timer pages;
 Global Settings order: Appearance, Style, Display, General; battery setting moved to Global.
+
+## v0.3.5 Beta changes
+Fixed: every settings sheet closed the app on Android 5.x (the new toggle switches used an Android 6+ call); a settings page
+that fails to build now shows the error instead of closing the app. Calendar: round month buttons are back; the event list
+scrolls (drag or fling, with a scroll indicator); in landscape the selected date is a large number with a smaller day name,
+aligned left, with no box, and it only appears when a date is selected; new "Day name" option (Friday / Fri).
+End-of-page glow now also shows on the Timer page. Quick appearance thumbnails are wide in landscape and tall in portrait,
+and the sheet re-lays itself out when the screen rotates.

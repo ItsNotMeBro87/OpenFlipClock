@@ -364,7 +364,10 @@ final class Panels {
         String cur = Prefs.s(c, "lib_cur", "");
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         int avail = Math.min(UI.dp(c, 560), dm.widthPixels) - UI.dp(c, 32);
-        int cols = Math.max(3, avail / UI.dp(c, 104)), cw = (avail - cols * UI.dp(c, 8)) / cols, ch = (int) (cw * 1.35f);
+        // thumbnails follow the screen: tall in portrait, wide in landscape
+        boolean land = dm.widthPixels > dm.heightPixels;
+        float ratio = land ? Math.max(0.5f, Math.min(0.75f, dm.heightPixels / (float) dm.widthPixels)) : 1.35f;
+        int cols = Math.max(3, avail / UI.dp(c, land ? 150 : 104)), cw = (avail - cols * UI.dp(c, 8)) / cols, ch = (int) (cw * ratio);
 
         List<Library.Entry> all = Library.load(c);
         Collections.sort(all, new Comparator<Library.Entry>() { public int compare(Library.Entry x, Library.Entry y) { return Long.compare(y.ts, x.ts); } });
@@ -525,6 +528,7 @@ final class Panels {
         col.addView(UI.label(c, "Display", true));
         col.addView(UI.choiceRow(c, "Week starts on", new String[]{"Sunday", "Monday"}, "cal_week", 0, null));
         col.addView(UI.choiceRow(c, "Landscape: calendar position", new String[]{"Calendar on the left", "Calendar on the right"}, "cal_side", 0, null));
+        col.addView(UI.choiceRow(c, "Day name", new String[]{"Full (Friday)", "Short (Fri)"}, "cal_dayfmt", 0, null));
         col.addView(UI.label(c, "Calendars (ICS)", true));
         List<Cal.Src> l = Cal.load(c);
         if (l.isEmpty()) {

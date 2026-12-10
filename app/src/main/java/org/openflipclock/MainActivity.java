@@ -207,10 +207,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         UI.theme(true, v.accent());
         UI.onChange = refreshR;
         if (kind == Panels.K_ALARMS) ensureAlarmPermissions();
-        boolean land = root.getWidth() > root.getHeight();
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.min(UI.dp(this, 560), root.getWidth()),
-                (int) (root.getHeight() * (land ? 0.92f : 0.78f)), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        panel.setLayoutParams(lp);
+        FrameLayout.LayoutParams lp = sizePanel();
         GradientDrawable g = new GradientDrawable();
         float r = UI.dp(this, 28);
         g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
@@ -233,6 +230,41 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         }
     }
 
+    private FrameLayout.LayoutParams sizePanel() {
+        boolean land = root.getWidth() > root.getHeight();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.min(UI.dp(this, 560), root.getWidth()),
+                (int) (root.getHeight() * (land ? 0.92f : 0.78f)), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        panel.setLayoutParams(lp);
+        return lp;
+    }
+
+    /** Builds a page's rows. If something goes wrong the error is shown in the sheet instead of closing the app. */
+    private void buildSafe(Panels.PageBuilder b) {
+        try { b.build(col); }
+        catch (Throwable t) {
+            android.util.Log.e("OpenFlipClock", "Could not build settings page", t);
+            TextView e = new TextView(this);
+            e.setText("This page could not be shown (" + t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : "") + ").\nPlease report it, together with your Android version.");
+            e.setTextColor(0xFFFF8A80);
+            e.setTextSize(13);
+            e.setPadding(UI.dp(this, 6), UI.dp(this, 12), UI.dp(this, 6), UI.dp(this, 12));
+            e.setTextIsSelectable(true);
+            col.addView(e);
+        }
+    }
+
+    /** The app handles rotation itself, so the sheet is re-sized and its page rebuilt (e.g. landscape thumbnails). */
+    @Override public void onConfigurationChanged(android.content.res.Configuration nc) {
+        super.onConfigurationChanged(nc);
+        root.post(new Runnable() {
+            public void run() {
+                if (!sheetOpen) return;
+                sizePanel();
+                rebuild();
+            }
+        });
+    }
+
     private void render(int dir) {
         Page p = stack.get(stack.size() - 1);
         title.setText(p.title);
@@ -242,7 +274,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         if (p.view != null) body.addView(p.view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         else {
             col.removeAllViews();
-            p.b.build(col);
+            buildSafe(p.b);
             body.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             scroll.scrollTo(0, 0);
         }
@@ -329,7 +361,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         final int sy = scroll.getScrollY();
         UI.theme(true, v.accent());
         col.removeAllViews();
-        p.b.build(col);
+        buildSafe(p.b);
         scroll.post(new Runnable() { public void run() { scroll.scrollTo(0, sy); } });
     }
 

@@ -56,6 +56,13 @@ public class FlipClockView extends View {
     private boolean editNew;
     // calendar page (swipe down from the clock)
     private int calY, calM, calSel, calOffset, calDays, calWeek, calSide;
+    private boolean calDayFull = true;
+    // scrolling event list on the calendar page
+    private float calScroll, calScrollMax;
+    private final RectF calEvRect = new RectF();
+    private boolean calDrag, calScrolling;
+    private OverScroller calFling;
+    private VelocityTracker calVt;
     private List<Cal.Ev> calEv = new ArrayList<Cal.Ev>();
     private final int[] calCount = new int[32], calColor = new int[32];
     private final RectF calPrev = new RectF(), calNext = new RectF(), calList = new RectF();
@@ -216,6 +223,7 @@ public class FlipClockView extends View {
         transStyle = Prefs.i(c, "trans_style", 0);
         calWeek = Prefs.i(c, "cal_week", 0);
         calSide = Prefs.i(c, "cal_side", 0);
+        calDayFull = Prefs.i(c, "cal_dayfmt", 0) == 0;
         calTp.setTypeface(hudP.getTypeface());
         try { fmtDate = new SimpleDateFormat(Prefs.s(c, "datefmt", "yyyy/MM/dd"), Locale.getDefault()); }
         catch (IllegalArgumentException e) { fmtDate = new SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()); }
@@ -1210,6 +1218,14 @@ public class FlipClockView extends View {
             downX = e.getX(); downY = e.getY(); lastY = downY;
             downT = SystemClock.uptimeMillis();
             moved = false; holdMode = false; gestureDead = false; slideActive = false; slideTile = 0; slideAcc = 0; glowFired = false;
+            calScrolling = false;
+            calDrag = mode == M_CAL && calScrollMax > 0 && calEvRect.contains(downX, downY);
+            if (calDrag) {
+                if (calFling != null) calFling.forceFinished(true);
+                if (calVt != null) calVt.recycle();
+                calVt = VelocityTracker.obtain();
+                calVt.addMovement(e);
+            }
             pressedId = barVisible ? 0 : hitButton(downX, downY);
             touchBar();
             if (mode == M_ALARM || (mode == M_TIMER && Timers.tmState(c) == 0)) {
@@ -1235,9 +1251,17 @@ public class FlipClockView extends View {
                     moved = true;
                     pressedId = 0;
                     if (!holdMode) handler.removeCallbacks(holdR);
+                    if (calDrag && !holdMode && Math.abs(dy) > Math.abs(dx)) calScrolling = true;   // vertical drag on the event list
                     invalidate();
                 }
-                if (!holdMode && !glowFired && slideTile == 0 && mode != M_ALARM) {   // end-of-page glow
+                if (calDrag && calVt != null) calVt.addMovement(e);
+                if (calScrolling) {
+                    calScroll = Math.max(0, Math.min(calScrollMax, calScroll + (lastY - y)));
+                    lastY = y;
+                    invalidate();
+                    return true;
+                }
+                if (!holdMode && !glowFired && !slideActive && mode != M_ALARM) {   // end-of-page glow
                     float adx0 = Math.abs(dx), ady0 = Math.abs(dy);
                     if (mode == M_CAL) {
                         if (dy > 56 * dp && ady0 > adx0 * 1.4f) { glow(3); glowFired = true; }          // nothing above the calendar
@@ -1274,6 +1298,22 @@ public class FlipClockView extends View {
                 if (holdMode) { holdMode = false; if (host != null) host.brightness(brightPct, true); invalidate(); return true; }
                 float dx = e.getX() - downX, dy = e.getY() - downY, adx = Math.abs(dx), ady = Math.abs(dy);
                 if (slideActive) { slideActive = false; invalidate(); return true; }
+                if (calScrolling) {   // let the list keep moving a little
+                    calScrolling = false;
+                    if (calVt != null) {
+                        calVt.addMovement(e);
+                        calVt.computeCurrentVelocity(1000);
+                        float vy = calVt.getYVelocity();
+                        calVt.recycle(); calVt = null;
+                        if (Math.abs(vy) > 300 * dp / 2.6f) {
+                            if (calFling == null) calFling = new OverScroller(getContext());
+                            calFling.fling(0, (int) calScroll, 0, (int) -vy, 0, 0, 0, (int) calScrollMax);
+                            postInvalidateOnAnimation();
+                        }
+                    }
+                    invalidate();
+                    return true;
+                }
                 if (!moved) { handleTap(e.getX(), e.getY()); invalidate(); return true; }
                 if (mode == M_ALARM) { invalidate(); return true; }   // no page swipes while editing an alarm
                 if (mode == M_CAL) {   // calendar: left/right = month, up = back to the clock
@@ -1291,7 +1331,7 @@ public class FlipClockView extends View {
             }
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(holdR);
-                pressedId = 0; holdMode = false; slideActive = false;
+                pressedId = 0; holdMode = false; slideActive = false; calScrolling = false;
                 invalidate();
                 return true;
             default:
@@ -1463,6 +1503,7 @@ public class FlipClockView extends View {
 
     private void calReload() {
         calEv = Cal.eventsFor(getContext(), calY, calM);
+        calResetScroll();
         java.util.Arrays.fill(calCount, 0);
         for (Cal.Ev e : calEv) if (e.d >= 1 && e.d <= 31 && calCount[e.d]++ == 0) calColor[e.d] = e.color;
     }
@@ -1510,6 +1551,7 @@ public class FlipClockView extends View {
         for (int d = 1; d <= calDays; d++)
             if (calCell[calOffset + d - 1].contains(x, y)) {
                 calSel = calSel == d ? 0 : d;
+                calResetScroll();
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 return true;
             }
@@ -1525,16 +1567,20 @@ public class FlipClockView extends View {
         hudP.setTextSize(22 * dp);
         String title = new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(new GregorianCalendar(calY, calM, 1).getTime());
         c.drawText(title, w / 2f, calPrev.centerY() - (hudP.ascent() + hudP.descent()) / 2f, hudP);
-        for (int k = 0; k < 2; k++) {   // previous / next month triangles
+        for (int k = 0; k < 2; k++) {   // previous / next month buttons
             RectF r = k == 0 ? calPrev : calNext;
             btnP.setStyle(Paint.Style.FILL);
-            btnP.setColor(hudColor);
-            float cx = r.centerX(), cy = r.centerY(), sz = 11 * dp;
+            btnP.setColor(tileColor);
+            c.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, btnP);
+            iconP.setColor(digitColor);
+            iconP.setStyle(Paint.Style.STROKE);
+            iconP.setStrokeWidth(2.2f * dp);
+            iconP.setStrokeCap(Paint.Cap.ROUND);
+            iconP.setStrokeJoin(Paint.Join.ROUND);
+            float dx = (k == 0 ? -1 : 1) * 4 * dp, cx = r.centerX(), cy = r.centerY();
             Path p = new Path();
-            if (k == 0) { p.moveTo(cx + sz * 0.7f, cy - sz); p.lineTo(cx - sz * 0.8f, cy); p.lineTo(cx + sz * 0.7f, cy + sz); }
-            else { p.moveTo(cx - sz * 0.7f, cy - sz); p.lineTo(cx + sz * 0.8f, cy); p.lineTo(cx - sz * 0.7f, cy + sz); }
-            p.close();
-            c.drawPath(p, btnP);
+            p.moveTo(cx - dx, cy - 8 * dp); p.lineTo(cx + dx, cy); p.lineTo(cx - dx, cy + 8 * dp);
+            c.drawPath(p, iconP);
         }
         String[] dn = {"S", "M", "T", "W", "T", "F", "S"};
         hudP.setTextSize(12 * dp);
@@ -1571,40 +1617,47 @@ public class FlipClockView extends View {
         drawCalList(c);
     }
 
+    private void calResetScroll() {
+        calScroll = 0;
+        if (calFling != null) calFling.forceFinished(true);
+    }
+
     private void drawCalList(Canvas c) {
+        if (calFling != null && !calFling.isFinished() && calFling.computeScrollOffset()) {   // fling after a scroll
+            calScroll = calFling.getCurrY();
+            postInvalidateOnAnimation();
+        }
         boolean land = getWidth() > getHeight();
         List<Cal.Ev> items = new ArrayList<Cal.Ev>();
         if (calSel > 0) { for (Cal.Ev e : calEv) if (e.d == calSel) items.add(e); } else items = calEv;
         float x = calList.left, y = calList.top;
-        if (land) {   // landscape: big date tile (number + weekday), then the events
-            float th = Math.min(calList.height() * 0.5f, calList.width() * 0.95f), tw = Math.min(calList.width(), th * 1.2f);
-            RectF tile = new RectF(x, y, x + tw, y + th);
-            tileP.setColor(tileColor);
-            tileP.setAlpha((int) (Math.max(tileAlpha, 0.6f) * 255));
-            c.drawRoundRect(tile, th * 0.12f, th * 0.12f, tileP);
-            Calendar sel = new GregorianCalendar(calY, calM, Math.max(1, calSel));
-            String num = calSel > 0 ? String.valueOf(calSel) : new SimpleDateFormat("MMM", Locale.getDefault()).format(sel.getTime());
-            String sub = calSel > 0 ? new SimpleDateFormat("EEE", Locale.getDefault()).format(sel.getTime()) : String.valueOf(calY);
-            calTp.setTypeface(digit.getTypeface());
-            calTp.setTextAlign(Paint.Align.CENTER);
-            calTp.setTextSize(th * 0.52f * fontScale);
-            float nw = calTp.measureText(num);
-            if (nw > tw * 0.86f) calTp.setTextSize(calTp.getTextSize() * tw * 0.86f / nw);
-            calTp.setColor(digitColor);
-            c.drawText(num, tile.centerX(), tile.centerY() - (calTp.ascent() + calTp.descent()) / 2f - th * 0.07f, calTp);
-            calTp.setTextSize(th * 0.17f);
-            calTp.setColor((digitColor & 0x00FFFFFF) | 0xCC000000);
-            c.drawText(sub, tile.centerX(), tile.bottom - th * 0.09f, calTp);
-            calTp.setTextAlign(Paint.Align.LEFT);
-            calTp.setTypeface(hudP.getTypeface());
-            hudP.setTextAlign(Paint.Align.LEFT);
-            hudP.setTextSize(15 * dp);
-            hudP.setColor(hudColor);
-            c.drawText(calSel > 0 ? "Events" : "This month", x + 4 * dp, tile.bottom + 28 * dp, hudP);
-            drawEvents(c, items, x, tile.bottom + 38 * dp, calList.width(), calList.bottom, calSel == 0);
+        String dayFmt = calDayFull ? "EEEE" : "EEE";
+        if (land) {
+            float ly = y + 4 * dp;
+            if (calSel > 0) {   // a date is selected: big date number, smaller day name under it, both aligned left
+                Date sel = new GregorianCalendar(calY, calM, calSel).getTime();
+                String num = String.valueOf(calSel), day = new SimpleDateFormat(dayFmt, Locale.getDefault()).format(sel);
+                Rect b = new Rect();
+                calTp.setTypeface(digit.getTypeface());
+                calTp.setTextAlign(Paint.Align.LEFT);
+                calTp.setTextSize(Math.min(calList.height() * 0.30f, calList.width() * 0.42f));
+                calTp.getTextBounds(num, 0, num.length(), b);
+                calTp.setColor(digitColor);
+                float top = y + 6 * dp;
+                c.drawText(num, x - b.left, top - b.top, calTp);
+                float numBottom = top + b.height();
+                calTp.setTypeface(hudP.getTypeface());
+                calTp.setTextSize(Math.max(16 * dp, Math.min(calTp.getTextSize() * 0.24f, 30 * dp)));
+                calTp.setColor((hudColor & 0x00FFFFFF) | 0xDD000000);
+                float dayBase = numBottom + 10 * dp - calTp.ascent();
+                c.drawText(TextUtils.ellipsize(day, calTp, calList.width(), TextUtils.TruncateAt.END).toString(), x + 2 * dp, dayBase, calTp);
+                ly = dayBase + calTp.descent() + 16 * dp;
+            }
+            // no date selected (e.g. after changing the month): just the events, the month is already in the top bar
+            drawEvents(c, items, x, ly, calList.width(), calList.bottom, calSel == 0);
             return;
         }
-        String head = calSel > 0 ? new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(new GregorianCalendar(calY, calM, calSel).getTime()) : "This month";
+        String head = calSel > 0 ? new SimpleDateFormat(dayFmt + ", d MMMM", Locale.getDefault()).format(new GregorianCalendar(calY, calM, calSel).getTime()) : "This month";
         hudP.setTextAlign(Paint.Align.LEFT);
         hudP.setTextSize(15 * dp);
         hudP.setColor(hudColor);
@@ -1612,32 +1665,46 @@ public class FlipClockView extends View {
         drawEvents(c, items, x, y + 26 * dp, calList.width(), calList.bottom, calSel == 0);
     }
 
+    /** The event list scrolls (drag or fling) when it does not fit; a thin bar on the right shows where you are. */
     private void drawEvents(Canvas c, List<Cal.Ev> items, float x, float ly, float width, float bottom, boolean withDay) {
-        float lineH = 24 * dp;
-        int max = Math.max(1, (int) ((bottom - ly) / lineH));
+        float lineH = 24 * dp, viewH = Math.max(0, bottom - ly);
+        calEvRect.set(x, ly, x + width, bottom);
+        calTp.setTextAlign(Paint.Align.LEFT);
+        calTp.setTypeface(hudP.getTypeface());
         calTp.setTextSize(14 * dp);
         if (items.isEmpty()) {
+            calScrollMax = 0; calScroll = 0;
             hudP.setTextAlign(Paint.Align.LEFT);
             hudP.setTextSize(13 * dp);
             hudP.setColor((hudColor & 0x00FFFFFF) | 0x99000000);
             c.drawText(calSel > 0 ? "Nothing on this day" : (Cal.load(getContext()).isEmpty() ? "Add a calendar in the page settings (icon below)" : "No holidays this month"), x + 4 * dp, ly + 16 * dp, hudP);
             return;
         }
-        int n = items.size(), show = Math.min(n, max);
-        if (n > show) show = Math.max(1, show - 1);
-        for (int i = 0; i < show; i++) {
+        int n = items.size();
+        float content = n * lineH + 4 * dp;
+        calScrollMax = Math.max(0, content - viewH);
+        calScroll = Math.max(0, Math.min(calScroll, calScrollMax));
+        boolean scrolls = calScrollMax > 0;
+        c.save();
+        c.clipRect(x - 4 * dp, ly, x + width, bottom);
+        int first = Math.max(0, (int) (calScroll / lineH)), last = Math.min(n - 1, (int) ((calScroll + viewH) / lineH) + 1);
+        for (int i = first; i <= last; i++) {
             Cal.Ev e = items.get(i);
-            float by = ly + i * lineH;
+            float by = ly + i * lineH - calScroll;
             btnP.setStyle(Paint.Style.FILL);
             btnP.setColor(e.color);
             c.drawCircle(x + 8 * dp, by + 11 * dp, 4 * dp, btnP);
             calTp.setColor(hudColor);
             String txt = (withDay ? e.d + "   " : "") + e.title;
-            c.drawText(TextUtils.ellipsize(txt, calTp, width - 24 * dp, TextUtils.TruncateAt.END).toString(), x + 20 * dp, by + 16 * dp, calTp);
+            c.drawText(TextUtils.ellipsize(txt, calTp, width - (scrolls ? 34 : 24) * dp, TextUtils.TruncateAt.END).toString(), x + 20 * dp, by + 16 * dp, calTp);
         }
-        if (n > show) {
-            calTp.setColor((hudColor & 0x00FFFFFF) | 0x99000000);
-            c.drawText("+" + (n - show) + " more", x + 20 * dp, ly + show * lineH + 16 * dp, calTp);
+        c.restore();
+        if (scrolls) {   // scroll indicator
+            float barH = Math.max(24 * dp, viewH * viewH / content), by = ly + (viewH - barH) * (calScroll / calScrollMax);
+            btnP.setStyle(Paint.Style.FILL);
+            btnP.setColor((hudColor & 0x00FFFFFF) | 0x55000000);
+            float bx = x + width - 4 * dp;
+            c.drawRoundRect(new RectF(bx, by, bx + 3 * dp, by + barH), 1.5f * dp, 1.5f * dp, btnP);
         }
     }
 

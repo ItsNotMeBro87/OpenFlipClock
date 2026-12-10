@@ -14,7 +14,7 @@ import android.widget.*;
  * the clock's accent colour; the old full-screen activities keep the plain light style.
  */
 final class UI {
-    static final String VERSION = "v0.3.4 Beta";
+    static final String VERSION = "v0.3.5 Beta";
 
     interface IntCb { void run(int v); }
 
@@ -68,8 +68,20 @@ final class UI {
         Switch sw = new Switch(c);
         int on = dark ? cAccent : 0xFF00796B;
         int[][] st = {{android.R.attr.state_checked}, {}};
-        sw.setThumbTintList(new ColorStateList(st, new int[]{on, dark ? 0xFFB0B5BA : 0xFFECECEC}));
-        sw.setTrackTintList(new ColorStateList(st, new int[]{(on & 0x00FFFFFF) | 0x77000000, dark ? 0x44FFFFFF : 0x55000000}));
+        ColorStateList thumb = new ColorStateList(st, new int[]{on, dark ? 0xFFB0B5BA : 0xFFECECEC});
+        ColorStateList track = new ColorStateList(st, new int[]{(on & 0x00FFFFFF) | 0x77000000, dark ? 0x44FFFFFF : 0x55000000});
+        // Switch.setThumbTintList / setTrackTintList only exist on Android 6.0+ (API 23). Calling them on Android 5.x
+        // crashed every settings sheet in v0.3.4. Tinting the drawables directly works on every version (API 21+).
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                sw.setThumbTintList(thumb);
+                sw.setTrackTintList(track);
+            } else {
+                android.graphics.drawable.Drawable th = sw.getThumbDrawable(), tr = sw.getTrackDrawable();
+                if (th != null) { th = th.mutate(); th.setTintList(thumb); sw.setThumbDrawable(th); }
+                if (tr != null) { tr = tr.mutate(); tr.setTintList(track); sw.setTrackDrawable(tr); }
+            }
+        } catch (Throwable ignored) { }   // an untinted switch is better than a crash
         return sw;
     }
 
