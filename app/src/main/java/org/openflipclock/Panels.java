@@ -1,6 +1,8 @@
 package org.openflipclock;
 
 import android.content.Context;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -31,7 +33,7 @@ import java.util.Locale;
 
 /** Builds the rows of each in-app sheet. Every sheet lives inside the clock screen (no separate pages). */
 final class Panels {
-    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4, K_LAPS = 5, K_ALARMS = 6;
+    static final int K_GLOBAL = 0, K_CLOCK = 1, K_APPEARANCE = 2, K_PF = 3, K_SW = 4, K_LAPS = 5, K_ALARMS = 6, K_CAL = 7;
     static final String[] DATE_FMT = {"yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd", "d MMM yyyy", "EEE, d MMM"};
 
     interface PageBuilder { void build(LinearLayout col); }
@@ -58,6 +60,7 @@ final class Panels {
             case K_SW: return "Stopwatch / Timer";
             case K_LAPS: return "Laps";
             case K_ALARMS: return "Alarms";
+            case K_CAL: return "Calendar";
             default: return "Settings";
         }
     }
@@ -70,6 +73,7 @@ final class Panels {
             case K_SW: sw(c, col, a); break;
             case K_LAPS: laps(c, col, a); break;
             case K_ALARMS: alarms(c, col, a); break;
+            case K_CAL: cal(c, col, a); break;
             default: global(c, col, a);
         }
     }
@@ -202,6 +206,12 @@ final class Panels {
             col.addView(UI.sliderRow(c, "Dimmed brightness", "dim_level", 50, 10, "%"));
         }
         col.addView(UI.button(c, "Set up screensaver…", new View.OnClickListener() { public void onClick(View v) { a.screensaver(); } }));
+
+        col.addView(UI.label(c, "Style", true));
+        col.addView(UI.choiceRow(c, "Page transition", new String[]{"Slide", "Fade", "Zoom", "Flip", "Swivel (door)", "Rotate", "Cube"}, "trans_style", 0, null));
+        col.addView(UI.choiceRow(c, "Clock font", Fonts.NAMES, "font_family", 0, null));
+        col.addView(UI.choiceRow(c, "Font weight (thin to thick)", Fonts.WEIGHTS, "font_weight", 4, null));
+        col.addView(UI.sliderRow(c, "Font size", "font_size", 130, 100, "%"));
 
         col.addView(UI.label(c, "General", true));
         col.addView(UI.check(c, "Reduce animations", "reduce_anim", false));
@@ -507,5 +517,126 @@ final class Panels {
         t.setTextColor(color);
         t.setPadding(UI.dp(c, 6), UI.dp(c, 6), 0, 0);
         return t;
+    }
+
+    // ------------------------------------------------------------------ calendar settings
+    private static void cal(final Context c, LinearLayout col, final Actions a) {
+        final Runnable done = new Runnable() {
+            public void run() {
+                if (!Cal.lastError.isEmpty()) android.widget.Toast.makeText(c, "Could not update: " + Cal.lastError, android.widget.Toast.LENGTH_LONG).show();
+                UI.changed();
+                a.rebuild();
+            }
+        };
+        col.addView(UI.label(c, "Display", true));
+        col.addView(UI.choiceRow(c, "Week starts on", new String[]{"Sunday", "Monday"}, "cal_week", 0, null));
+        col.addView(UI.label(c, "Calendars (ICS)", true));
+        List<Cal.Src> l = Cal.load(c);
+        if (l.isEmpty()) {
+            TextView t = new TextView(c);
+            t.setText("No calendars yet. Add your country's public holidays, or any ICS / iCal link.");
+            t.setTextColor(UI.cSub);
+            t.setPadding(UI.dp(c, 6), UI.dp(c, 4), 0, UI.dp(c, 10));
+            col.addView(t);
+        }
+        for (Cal.Src s : l) col.addView(calCard(c, s, done));
+        col.addView(UI.button(c, "+  Add a country's holidays…", new View.OnClickListener() { public void onClick(View v) { countryDialog(c, done); } }));
+        col.addView(UI.button(c, "+  Add calendar by ICS link…", new View.OnClickListener() { public void onClick(View v) { linkDialog(c, null, done); } }));
+        col.addView(UI.button(c, "Refresh all now", new View.OnClickListener() {
+            public void onClick(View v) {
+                android.widget.Toast.makeText(c, "Refreshing…", android.widget.Toast.LENGTH_SHORT).show();
+                Cal.refreshAsync(c.getApplicationContext(), true, done);
+            }
+        }));
+        TextView tip = new TextView(c);
+        tip.setText("Use the feed link of a calendar, for example https://www.officeholidays.com/ics/indonesia. A \"subscribe\" page link from officeholidays.com is converted automatically, and webcal:// links work too. Feeds are downloaded only when you add or refresh them, or once a week when you open the calendar.");
+        tip.setTextSize(12);
+        tip.setTextColor(UI.cSub);
+        tip.setPadding(UI.dp(c, 6), UI.dp(c, 12), 0, 0);
+        col.addView(tip);
+    }
+
+    private static View calCard(final Context c, final Cal.Src s, final Runnable done) {
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(UI.dp(c, 18), UI.dp(c, 12), UI.dp(c, 12), UI.dp(c, 12));
+        UI.card(c, row);
+        LinearLayout left = new LinearLayout(c);
+        left.setOrientation(LinearLayout.VERTICAL);
+        TextView n = new TextView(c);
+        n.setText("●  " + s.name);
+        n.setTextSize(16);
+        n.setTextColor(s.on ? UI.cText : UI.cSub);
+        SpannableString sp = new SpannableString(n.getText());
+        sp.setSpan(new ForegroundColorSpan(s.color), 0, 1, 0);
+        n.setText(sp);
+        TextView st = new TextView(c);
+        st.setText(s.fetched == 0 ? "Not downloaded yet" : "Updated " + android.text.format.DateUtils.getRelativeTimeSpanString(s.fetched, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS));
+        st.setTextSize(12);
+        st.setTextColor(UI.cSub);
+        left.addView(n);
+        left.addView(st);
+        left.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                UI.dlg(c, true).setTitle(s.name)
+                    .setItems(new String[]{"Refresh", "Rename / change link", "Delete"}, new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int which) {
+                            if (which == 0) { android.widget.Toast.makeText(c, "Refreshing…", android.widget.Toast.LENGTH_SHORT).show(); Cal.refreshAsync(c.getApplicationContext(), true, done); }
+                            else if (which == 1) linkDialog(c, s, done);
+                            else { Cal.remove(c, s.id); done.run(); }
+                        }
+                    }).show();
+            }
+        });
+        row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.CheckBox on = new android.widget.CheckBox(c);
+        on.setChecked(s.on);
+        on.setButtonTintList(android.content.res.ColorStateList.valueOf(UI.cAccent));
+        on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean isOn) { s.on = isOn; Cal.update(c, s); done.run(); }
+        });
+        row.addView(on);
+        return row;
+    }
+
+    private static void countryDialog(final Context c, final Runnable done) {
+        String[] names = new String[Cal.COUNTRIES.length];
+        for (int i = 0; i < names.length; i++) names[i] = Cal.COUNTRIES[i][0];
+        UI.dlg(c, true).setTitle("Public holidays for…").setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int i) {
+                Cal.add(c, Cal.COUNTRIES[i][0] + " holidays", "https://www.officeholidays.com/ics/" + Cal.COUNTRIES[i][1]);
+                android.widget.Toast.makeText(c, "Downloading…", android.widget.Toast.LENGTH_SHORT).show();
+                Cal.refreshAsync(c.getApplicationContext(), true, done);
+                done.run();
+            }
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void linkDialog(final Context c, final Cal.Src edit, final Runnable done) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        int pad = UI.dp(c, 16);
+        l.setPadding(pad, pad, pad, pad);
+        final android.widget.EditText name = new android.widget.EditText(c);
+        name.setHint("Name");
+        name.setSingleLine(true);
+        final android.widget.EditText url = new android.widget.EditText(c);
+        url.setHint("https://… or webcal://… (ICS link)");
+        url.setSingleLine(true);
+        if (edit != null) { name.setText(edit.name); url.setText(edit.url); }
+        l.addView(name);
+        l.addView(url);
+        UI.dlg(c, true).setTitle(edit == null ? "Add calendar" : "Edit calendar").setView(UI.scroll(c, l))
+            .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    String u = url.getText().toString().trim(), n = name.getText().toString().trim();
+                    if (u.isEmpty()) return;
+                    if (n.isEmpty()) n = "Calendar";
+                    if (edit == null) Cal.add(c, n, u);
+                    else { edit.name = n; edit.url = Cal.normalizeUrl(u); edit.fetched = 0; Cal.update(c, edit); }
+                    Cal.refreshAsync(c.getApplicationContext(), true, done);
+                    done.run();
+                }
+            }).setNegativeButton("Cancel", null).show();
     }
 }

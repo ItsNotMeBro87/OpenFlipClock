@@ -33,6 +33,7 @@ final class Browser extends LinearLayout {
     private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(6 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
+    private GridView grid;
     private BaseAdapter ad;
     private EditText q;
     private TextView status;
@@ -94,7 +95,7 @@ final class Browser extends LinearLayout {
         status.setPadding(UI.dp(c, 6), UI.dp(c, 4), 0, UI.dp(c, 4));
         addView(status);
 
-        GridView grid = new GridView(c);
+        grid = new GridView(c);
         grid.setNumColumns(GridView.AUTO_FIT);
         grid.setColumnWidth(UI.dp(c, 130));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
@@ -134,6 +135,9 @@ final class Browser extends LinearLayout {
         addView(grid, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         if (px && Prefs.s(c, "px_key", "").trim().isEmpty()) keyDialog(); else search(true);
     }
+
+    /** True when the picture grid is scrolled to its very top (used so a swipe down can close the sheet). */
+    boolean atTop() { return grid == null || grid.getChildCount() == 0 || (grid.getFirstVisiblePosition() == 0 && grid.getChildAt(0).getTop() >= 0); }
 
     private LayoutParams wl() {
         LayoutParams lp = new LayoutParams(0, UI.dp(ctx, 44), 1);

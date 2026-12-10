@@ -82,7 +82,7 @@ public class AlarmRingActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(text);
         t.setGravity(Gravity.CENTER);
-        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTypeface(Fonts.get(this));
         t.setTextColor(fg);
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, side * 0.58f);
         t.setIncludeFontPadding(false);

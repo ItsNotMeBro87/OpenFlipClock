@@ -1,4 +1,4 @@
-# OpenFlipClock
+# OpenFlipClock v0.2.0 Beta
 
 Lightweight flip clock for Android 5.0+ (API 21). Pure Java, no libraries, one custom View.
 
@@ -54,3 +54,8 @@ sliders for page settings), global settings icon only on the clock page.
 Alarms live inside the app: Alarm icon on the clock -> in-app alarm list (sheet); adding/editing turns the flip tiles into
 the editor (slide up/down on the tiles to set the time, weekday chips, label, sound, delete). Ringing screen restyled
 with flip tiles in your colors. About moved into Global Settings. Old separate Alarm and Credit screens removed.
+
+## v0.3.3 Beta changes
+Calendar page (swipe down on the clock; ICS feeds such as public holidays; settings via the icon bar), end-of-page glow,
+page transition styles (slide, fade, zoom, flip, swivel, rotate, cube), clock fonts / weight / size, and a more reliable
+swipe-down-to-close for the settings sheets.

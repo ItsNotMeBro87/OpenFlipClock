@@ -45,7 +45,7 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
     static boolean visible;
     private static final List<String> KEEP = Arrays.asList("wh_key", "px_key", "bing_day", "alarms", "lib", "mode", "pf_sub", "st_sub",
             "tm_pstate", "tm_pend", "tm_ppaused", "tm_prem", "tm_round", "tm_plong", "tm_fstate", "tm_fstart", "tm_fend", "tm_ftotal",
-            "tm_today", "tm_day", "tm_tstate", "tm_tend", "tm_trem", "tm_asked");
+            "tm_today", "tm_day", "tm_tstate", "tm_tend", "tm_trem", "tm_asked", "cals", "notif_asked", "exact_asked");
 
     private FrameLayout root;
     private FlipClockView v;
@@ -80,22 +80,39 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         setContentView(root);
     }
 
-    /** Bottom sheet container: dragging it down (from its header, or from the content when scrolled to the top) dismisses it. */
+    /**
+     * Bottom sheet container. Pulling down closes it: from the header, or from the content as soon as the content is
+     * scrolled to its top (even when that happens in the middle of the same gesture). A quick downward flick closes it too.
+     */
     private static final class SheetLayout extends LinearLayout {
-        interface Cb { boolean atTop(float y); void close(); }
+        interface Cb { boolean inHeader(float y); boolean contentAtTop(); void close(); }
         Cb cb;
-        private float sx, sy, localY;
-        private boolean drag;
+        private float sx, startRaw, baseY, lastRaw, topAccum;
+        private boolean drag, headerTouch;
+        private android.view.VelocityTracker vt;
         private final int slop;
 
         SheetLayout(Context c) { super(c); slop = ViewConfiguration.get(c).getScaledTouchSlop(); }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: sx = e.getRawX(); sy = e.getRawY(); localY = e.getY(); drag = false; break;
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getRawX(); startRaw = lastRaw = e.getRawY(); topAccum = 0; drag = false;
+                    headerTouch = cb != null && cb.inHeader(e.getY());
+                    if (vt != null) vt.recycle();
+                    vt = android.view.VelocityTracker.obtain();
+                    vt.addMovement(e);
+                    break;
                 case MotionEvent.ACTION_MOVE: {
-                    float dy = e.getRawY() - sy, dx = e.getRawX() - sx;
-                    if (!drag && cb != null && dy > slop * 2 && dy > Math.abs(dx) * 1.5f && cb.atTop(localY)) drag = true;
+                    if (vt != null) vt.addMovement(e);
+                    float raw = e.getRawY(), ddy = raw - lastRaw;
+                    lastRaw = raw;
+                    boolean atTop = cb != null && (headerTouch || cb.contentAtTop());
+                    if (atTop && ddy > 0) topAccum += ddy; else if (ddy < 0) topAccum = 0;
+                    if (!drag && atTop && topAccum > slop * 1.5f && Math.abs(e.getRawX() - sx) < Math.abs(raw - startRaw) * 1.5f) {
+                        drag = true;
+                        baseY = raw - topAccum;
+                    }
                     break;
                 }
                 default: break;
@@ -105,12 +122,16 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (!drag) return true;
-            float dy = Math.max(0f, e.getRawY() - sy);
+            if (vt != null) vt.addMovement(e);
+            float dy = Math.max(0f, e.getRawY() - baseY);
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_MOVE) setTranslationY(dy);
             else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 drag = false;
-                if (a == MotionEvent.ACTION_UP && dy > 110 * getResources().getDisplayMetrics().density && cb != null) cb.close();
+                float vy = 0;
+                if (vt != null) { vt.computeCurrentVelocity(1000); vy = vt.getYVelocity(); vt.recycle(); vt = null; }
+                float d = getResources().getDisplayMetrics().density;
+                if (a == MotionEvent.ACTION_UP && cb != null && (dy > getHeight() * 0.22f || vy > 900 * d)) cb.close();
                 else animate().translationY(0).setDuration(180);
             }
             return true;
@@ -158,11 +179,12 @@ public class MainActivity extends Activity implements FlipClockView.Host, Panels
         title.setPadding(UI.dp(this, 14), 0, 0, 0);
         header.addView(title);
         panel.addView(header);
-        sl.cb = new SheetLayout.Cb() {   // swipe down on the sheet closes it (when its content is scrolled to the top)
-            public boolean atTop(float y) {
-                if (y < header.getHeight()) return true;
+        sl.cb = new SheetLayout.Cb() {   // swipe down closes the sheet whenever its content is scrolled to the top
+            public boolean inHeader(float y) { return y < header.getHeight(); }
+            public boolean contentAtTop() {
                 if (stack.isEmpty()) return false;
                 Page p = stack.get(stack.size() - 1);
+                if (p.view instanceof Browser) return ((Browser) p.view).atTop();
                 return p.view == null && scroll.getScrollY() == 0;
             }
             public void close() { closeSheet(); }
