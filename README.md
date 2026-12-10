@@ -1,4 +1,4 @@
-# OpenFlipClock v0.2.0 Beta
+# OpenFlipClock
 
 Lightweight flip clock for Android 5.0+ (API 21). Pure Java, no libraries, one custom View.
 
